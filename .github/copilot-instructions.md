@@ -16,10 +16,13 @@ The acceptor and console client are independent projects with different Java req
 - The acceptor uses bundled libraries in `lib` and Ant/NetBeans configuration in `nbproject\project.properties`. Its source and target levels are Java 1.5; use a compatible compiler such as JDK 8. JDK 17/21 cannot compile the configured source level unchanged.
 - The console client requires JDK 17 or newer and resolves its own QuickFIX/J dependencies through Maven. Its packaged executable is `fixclient\target\fixclient-1.0.0-shaded.jar`.
 - There are currently no test source files in either project. The acceptor has generated JUnit targets and bundled JUnit libraries; its configured test source root is `test`. Once a test exists, run a single test from the repository root with `ant test-single "-Djavac.includes=**\OrderTest.java" "-Dtest.includes=**\OrderTest.java"`, replacing `OrderTest.java` with the actual test filename. Both selectors are required.
+- The client has no test-framework dependency configured. After adding one and a test under `fixclient\src\test\java`, run a single client test from `fixclient` with `mvn -B "-Dtest=FixClientTest" test`, replacing `FixClientTest` with the actual test class name.
 - No lint or formatter command is configured.
 - `ant clean jar` removes and recreates `build` and `dist`, which contain tracked binaries. Review the resulting diff rather than including rebuilt artifacts incidentally.
 
 For manual protocol validation, start `java -jar dist\FIXimulator_0.41.jar` from the repository root with a graphical display. In a separate terminal, change to `fixclient` and run `java -jar target\fixclient-1.0.0-shaded.jar client.cfg`. Use `demo` for order submission, replacement, and cancellation; use `test`, `seq`, `logout`, `reset`, and `logon` for session scenarios. Inspect execution reports and UI state, not just successful connection.
+
+Before launching, check whether the configured port is already in use; isolate additional instances with a separate working directory/configuration and port. Manual runs can modify active configuration, logs, and sequence stores. Do not run `reset.bat` or clear either session store as routine cleanup; reset only for an intentional sequence scenario with the affected application stopped. See `AGENTS.md` for the validation workflow.
 
 ## Architecture
 
