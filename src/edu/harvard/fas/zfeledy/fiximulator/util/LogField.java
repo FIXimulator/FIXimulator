@@ -94,7 +94,7 @@ public class LogField {
         final String messageTypeString = messageType.getValue();
         final int fieldTag = field.getTag();
 
-        fieldType = dictionary.getFieldTypeEnum(fieldTag);
+        fieldType = dictionary.getFieldType(fieldTag);
         fieldName = dictionary.getFieldName(fieldTag);
         fieldValueName = dictionary.getValueName(fieldTag,
                 field.getObject().toString());

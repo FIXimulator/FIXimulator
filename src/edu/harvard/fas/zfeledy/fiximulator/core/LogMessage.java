@@ -219,7 +219,7 @@ public class LogMessage implements Comparable<Object> {
                     messageTypeValue, field.getTag());
         if (groupInfo != null) {
 
-            int delimeterField = groupInfo.getDelimeterField();
+            int delimeterField = groupInfo.getDelimiterField();
             Group group = new Group(field.getTag(), delimeterField);
             int numberOfGroups =  Integer.valueOf((String) field.getObject());
             for (int index = 0; index < numberOfGroups; index++) {
@@ -251,10 +251,10 @@ public class LogMessage implements Comparable<Object> {
         String sohMessage = 
                 rawMessage.replace(DEFAULT_DELIMETER, SOH_DELIMETER);
         try {
-            return new Message(sohMessage, dictionary, true);
+            return new Message(sohMessage, dictionary, new quickfix.ValidationSettings(), true);
         } catch (InvalidMessage invalidMessage) {
             try {
-                return new Message(sohMessage, dictionary, false);
+                return new Message(sohMessage, dictionary, new quickfix.ValidationSettings(), false);
             } catch (InvalidMessage ugh) {
                 return null;
             }

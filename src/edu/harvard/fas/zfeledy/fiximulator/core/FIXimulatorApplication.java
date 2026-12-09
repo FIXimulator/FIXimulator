@@ -17,6 +17,8 @@ import java.io.FileOutputStream;
 import java.io.OutputStream;
 import java.util.Date;
 import java.util.Random;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 
 import javax.swing.JLabel;
 import quickfix.Application;
@@ -47,7 +49,7 @@ import quickfix.field.IOINaturalFlag;
 import quickfix.field.IOIRefID;
 import quickfix.field.IOIShares;
 import quickfix.field.IOITransType;
-import quickfix.field.IOIid;
+import quickfix.field.IOIID;
 import quickfix.field.LastPx;
 import quickfix.field.LastShares;
 import quickfix.field.LeavesQty;
@@ -114,13 +116,11 @@ public class FIXimulatorApplication extends MessageCracker
     }
 	
     // IndicationofInterest handling
-    @Override
     public void onMessage( quickfix.fix42.IndicationofInterest message, 
             SessionID sessionID )
     	throws FieldNotFound, UnsupportedMessageType, IncorrectTagValue {}
 	
     // NewOrderSingle handling
-    @Override
     public void onMessage( quickfix.fix42.NewOrderSingle message, 
             SessionID sessionID )
     	throws FieldNotFound, UnsupportedMessageType, IncorrectTagValue {
@@ -142,7 +142,6 @@ public class FIXimulatorApplication extends MessageCracker
     }
 
     // OrderCancelRequest handling
-    @Override
     public void onMessage( quickfix.fix42.OrderCancelRequest message, 
             SessionID sessionID )
     	throws FieldNotFound, UnsupportedMessageType, IncorrectTagValue {
@@ -164,7 +163,6 @@ public class FIXimulatorApplication extends MessageCracker
     }
 
     // OrderReplaceRequest handling
-    @Override
     public void onMessage( quickfix.fix42.OrderCancelReplaceRequest message, 
             SessionID sessionID )
     	throws FieldNotFound, UnsupportedMessageType, IncorrectTagValue {
@@ -186,18 +184,15 @@ public class FIXimulatorApplication extends MessageCracker
     }
 
     // OrderCancelReject handling
-    @Override
     public void onMessage( quickfix.fix42.OrderCancelReject message, 
             SessionID sessionID )
     	throws FieldNotFound, UnsupportedMessageType, IncorrectTagValue {}
     
     // ExecutionReport handling
-    @Override
     public void onMessage( quickfix.fix42.ExecutionReport message, 
             SessionID sessionID )
     	throws FieldNotFound, UnsupportedMessageType, IncorrectTagValue {}
     
-    @Override
     public void onMessage( quickfix.fix42.DontKnowTrade message,
             SessionID sessionID )
     	throws FieldNotFound, UnsupportedMessageType, IncorrectTagValue {
@@ -385,7 +380,7 @@ public class FIXimulatorApplication extends MessageCracker
     public void replace( Order order ) {
         Execution replace = new Execution(order);
         order.setStatus(OrdStatus.REPLACED);
-        replace.setExecType(ExecType.REPLACE);
+        replace.setExecType(ExecType.REPLACED);
         replace.setExecTranType(ExecTransType.NEW);
         replace.setLeavesQty(order.getOpen());
         replace.setCumQty(order.getExecuted());
@@ -534,7 +529,7 @@ public class FIXimulatorApplication extends MessageCracker
     public void sendIOI( IOI ioi ) {
         // *** Required fields ***
         // IOIid
-        IOIid ioiID = new IOIid( ioi.getID() );
+        IOIID ioiID = new IOIID( ioi.getID() );
 
         // IOITransType
         IOITransType ioiType = null;
@@ -614,7 +609,8 @@ public class FIXimulatorApplication extends MessageCracker
         int minutes = 30;
         long expiry = new Date().getTime() + 1000 * 60 * minutes;
         Date validUntil = new Date( expiry );
-        ValidUntilTime validTime = new ValidUntilTime( validUntil );
+        ValidUntilTime validTime = new ValidUntilTime(
+                LocalDateTime.ofInstant(validUntil.toInstant(), ZoneOffset.UTC));
         fixIOI.set( validTime );
 
         //Currency

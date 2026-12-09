@@ -83,28 +83,28 @@ Startup flow (`FIXimulator` → `FIXimulatorFrame`):
 
 - A **Java runtime** capable of running `dist/FIXimulator_0.41.jar` (a Swing desktop app; a display is required).
 - *(Optional)* **MySQL** if you want database logging.
-- *(Optional)* **NetBeans** or **Apache Ant** if you want to rebuild from source. The project is configured with `javac.source=1.5` in `nbproject/project.properties`, so a legacy JDK may be needed to recompile.
+- **JDK 17+** and **Maven** to rebuild the acceptor from source.
 
 ### Repository contents you need
 
 | Path | Purpose |
 | --- | --- |
-| `dist/FIXimulator_0.41.jar` | Ready-to-run application |
-| `dist/lib/` | Runtime libraries (QuickFIX/J, MINA, SLF4J, MySQL connector, …) |
+| `target/fiximulator-0.41.jar` | Rebuilt executable after `mvn -B package` |
+| `dist/` | Legacy prebuilt application and libraries |
 | `config/` | Session and instrument configuration |
-| `fiximulator.bat` | Windows launcher |
+| `fiximulator.bat` | Windows launcher for the legacy `dist/` application |
 | `reset.bat` | Clears the `data` folder (session store) |
 | `mysql/` | SQL scripts for the optional database |
 
 ### Build (optional)
 
-Using NetBeans, open the project and choose **Clean and Build**, or from the command line use the Ant build at the repository root:
+From the repository root:
 
 ```bash
-ant clean jar
+mvn -B package
 ```
 
-The output is written to `dist/`.
+The rebuilt executable is `target/fiximulator-0.41.jar`. The older Ant/NetBeans configuration and `dist/` binaries are not updated by this build.
 
 ---
 
@@ -115,19 +115,13 @@ The output is written to `dist/`.
 **Linux / macOS**
 
 ```bash
-java -jar dist/FIXimulator_0.41.jar
+java -jar target/fiximulator-0.41.jar
 ```
 
 **Windows**
 
 ```bat
-fiximulator.bat
-```
-
-Or:
-
-```bat
-java -jar dist\FIXimulator_0.41.jar
+java -jar target\fiximulator-0.41.jar
 ```
 
 When it starts you should see:
@@ -267,7 +261,7 @@ Use this only if you set `FIXimulatorLogToDB=Y`.
 | 3 | **Connect** | Log on from your FIX client (`BANZAI` → `FIXIMULATOR`, port `9878`) |
 | 4 | **Trade** | Send `NewOrderSingle`; acknowledge, fill, cancel or replace from the UI or enable auto-behaviour |
 | 5 | **Session test** | Exercise logon, heartbeats and logout; inspect logs in `logs/` |
-| 6 | **Matching-engine test** | Send bursts of orders against `instruments.xml`, verify fills and execution reports |
+| 6 | **Fill test** | Send orders and inspect manual or automatic simulated fills |
 | 7 | **Analyse** | Review message logs and canned queries to study real-world FIX flows |
 | 8 | **Extend** | Add new protocols (see below) |
 
@@ -275,22 +269,28 @@ Use this only if you set `FIXimulatorLogToDB=Y`.
 
 ## 🛣 Possible Implementations / Roadmap
 
-These are directions the project can grow in. None are implemented yet.
+### Next steps: configurable QA engine
+
+The Java 17/QuickFIX/J upgrade is in place, but the additional FIX profiles, matching engine and market-data feeds below are **not implemented**. The simulator currently supports FIX 4.2 only; it is not exchange-certified.
+
+1. **Selectable FIX profiles:** preserve the existing FIX 4.2 behavior and add configurable FIXT 1.1 profiles for DSE FIX 5.0 SP1 and CSE FIX 5.0 SP2. Load the respective transport and application dictionaries, implement order, cancel, replace and execution-report handling, and preserve exchange-specific fields. For CSE FIX messages, resolve the duplicate tag 1040 as `OrderReference`; the separate FAST template's `SecondaryTradeID` is a different message context.
+2. **Shared order book:** implement a deterministic, price-time-priority matching engine for both sides, partial/full fills, cancellation and amendment, and the applicable order types and time-in-force rules. Drive FIX reports and both market-data feeds from the same ordered events. Keep the existing FIX 4.2 mode available.
+3. **ITCH output:** add configurable Nasdaq TotalView-ITCH 5.0 over SoupBinTCP 4.0, including session login, sequencing, replay and order-book updates.
+4. **FAST output:** use OpenFAST and the supplied Millennium Exchange `FAST_TEMPLATE.xml`. Support UDP multicast real-time feeds and TCP snapshot and replay channels, including sequencing, recovery and market-by-order/market-by-price data. Verify interoperability with the supplied FAST client.
+5. **Certification-oriented tests:** use the supplied CSE Millennium Exchange and DSE FIX certification workbooks as scenario references. Cover logon/logout, heartbeats, test requests, sequence gaps, resend and gap fills, rejects, order lifecycle and market-data snapshots/recovery. DSE session case S1 also requires position reports; CSE includes a separate FAST market-data sheet. Use isolated ports and stores, and never commit credentials or raw sensitive message logs from the workbooks.
+
+### Other possible improvements
 
 ### Near term: usability and testing
 
 - **Headless mode** — run the acceptor without the Swing UI, for CI pipelines and scripted tests.
 - **Scripted scenarios** — describe a sequence of client actions and expected responses in a text file and replay it against the acceptor.
-- **Session test harness** — automated checks for logon, heartbeat, sequence-number gaps and resend behaviour.
-- **Matching-engine test harness** — a simple price-time-priority book so fills are deterministic and assertable.
-- **Upgrade the FIX dialect** — support FIX 4.4 / 5.0 SP2 in addition to 4.2 by selecting `BeginString` and the matching data dictionary.
 - **Configurable instruments and prices** — generate `instruments.xml` from a CSV or market-data snapshot.
 
 ### Mid term: protocol coverage
 
 | Protocol | Typical use | Possible approach |
 | --- | --- | --- |
-| **ITCH** | Market-data feed (order-book deltas) | Add a publisher module that replays order events from the matching engine |
 | **OUCH** | Low-latency order entry / acknowledgement | Add a binary order-entry gateway alongside the FIX acceptor, sharing the same order model |
 | **SQF** | Market-data / quote-stream format | Add a quote-stream encoder fed by the same instrument and book state |
 
@@ -308,12 +308,14 @@ For each protocol the suggested order of work is: define the message model, add 
 
 ```
 FIXimulator/
-├── build.xml                 Ant build (imports nbproject/build-impl.xml)
-├── fiximulator.bat           Windows launcher
+├── pom.xml                   Maven acceptor build
+├── build.xml                 Legacy Ant build
+├── fiximulator.bat           Windows launcher for the legacy build
 ├── reset.bat                 Clears the session store
 ├── config/                   Session, preset and instrument configuration
-├── dist/                     Built jar and runtime libraries
-├── lib/                      Build-time libraries
+├── dist/                     Legacy jar and runtime libraries
+├── lib/                      Legacy libraries and bundled JDBC driver
+├── target/                   Maven build output
 ├── logs/                     Session and message logs
 ├── mysql/                    Optional DB schema scripts
 ├── nbproject/                NetBeans project metadata

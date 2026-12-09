@@ -4,23 +4,23 @@ Read the root `AGENTS.md` for the agent development workflow. `README.md` docume
 
 ## Build and validation
 
-The acceptor and console client are independent projects with different Java requirements.
+The acceptor and console client are independent Maven projects requiring JDK 17 or newer.
 
 | Component | Working directory | Command |
 | --- | --- | --- |
-| Swing acceptor: clean and package | Repository root | `ant clean jar` |
-| Swing acceptor: JUnit target | Repository root | `ant test` |
+| Swing acceptor: package | Repository root | `mvn -B package` |
+| Swing acceptor: tests | Repository root | `mvn -B test` |
 | Console client: package | `fixclient` | `mvn -B package` |
 | Console client: test phase | `fixclient` | `mvn -B test` |
 
-- The acceptor uses bundled libraries in `lib` and Ant/NetBeans configuration in `nbproject\project.properties`. Its source and target levels are Java 1.5; use a compatible compiler such as JDK 8. JDK 17/21 cannot compile the configured source level unchanged.
+- The acceptor uses Maven and QuickFIX/J 3.0.2. The old Ant/NetBeans configuration and bundled libraries are not compatible with the upgraded source and remain only as legacy artifacts.
 - The console client requires JDK 17 or newer and resolves its own QuickFIX/J dependencies through Maven. Its packaged executable is `fixclient\target\fixclient-1.0.0-shaded.jar`.
-- There are currently no test source files in either project. The acceptor has generated JUnit targets and bundled JUnit libraries; its configured test source root is `test`. Once a test exists, run a single test from the repository root with `ant test-single "-Djavac.includes=**\OrderTest.java" "-Dtest.includes=**\OrderTest.java"`, replacing `OrderTest.java` with the actual test filename. Both selectors are required.
+- Acceptor tests live under `test`; run one with `mvn -B "-Dtest=EngineUpgradeTest" test` from the repository root.
 - The client has no test-framework dependency configured. After adding one and a test under `fixclient\src\test\java`, run a single client test from `fixclient` with `mvn -B "-Dtest=FixClientTest" test`, replacing `FixClientTest` with the actual test class name.
 - No lint or formatter command is configured.
-- `ant clean jar` removes and recreates `build` and `dist`, which contain tracked binaries. Review the resulting diff rather than including rebuilt artifacts incidentally.
+- The acceptor Maven build writes `target\fiximulator-0.41.jar`. Existing tracked `build` and `dist` artifacts are not regenerated.
 
-For manual protocol validation, start `java -jar dist\FIXimulator_0.41.jar` from the repository root with a graphical display. In a separate terminal, change to `fixclient` and run `java -jar target\fixclient-1.0.0-shaded.jar client.cfg`. Use `demo` for order submission, replacement, and cancellation; use `test`, `seq`, `logout`, `reset`, and `logon` for session scenarios. Inspect execution reports and UI state, not just successful connection.
+For manual protocol validation, start `java -jar target\fiximulator-0.41.jar` from the repository root with a graphical display. In a separate terminal, change to `fixclient` and run `java -jar target\fixclient-1.0.0-shaded.jar client.cfg`. Use `demo` for order submission, replacement, and cancellation; use `test`, `seq`, `logout`, `reset`, and `logon` for session scenarios. Inspect execution reports and UI state, not just successful connection.
 
 Before launching, check whether the configured port is already in use; isolate additional instances with a separate working directory/configuration and port. Manual runs can modify active configuration, logs, and sequence stores. Do not run `reset.bat` or clear either session store as routine cleanup; reset only for an intentional sequence scenario with the affected application stopped. See `AGENTS.md` for the validation workflow.
 
@@ -33,12 +33,12 @@ Before launching, check whether the configured port is already in use; isolate a
 - Outgoing reports are assembled in `sendExecution` and IOIs in `sendIOI`. Both route through `sendMessage`, which adds configured on-behalf-of headers and sends to the current session. `toApp` records outgoing application messages.
 - The automated executor processes queued orders, acknowledges them, and generates fills using instrument prices or random fallback prices. It is a simulated fill generator, not a price-time-priority matching engine. The executor and automatic IOI sender run on separate threads.
 - `LogMessage` and `util` helpers interpret raw FIX fields and repeating groups using the session data dictionary for the message-detail UI. File/JDBC protocol logging is configured separately from this in-memory display.
-- `fixclient` is a standalone console `SocketInitiator`, not part of the Ant build. `org.itasks.fixclient.FixClient` owns console dispatch, order tracking, execution-report processing, and session controls. Its modern QuickFIX/J API must remain separate from the acceptor's bundled legacy API.
+- `fixclient` is a standalone console `SocketInitiator`, built independently from the acceptor. `org.itasks.fixclient.FixClient` owns console dispatch, order tracking, execution-report processing, and session controls.
 
 ## Repository-specific conventions
 
-- Keep acceptor changes in the existing `edu.harvard.fas.zfeledy.fiximulator` packages and compatible with its Java 1.5 source level. Modern syntax belongs only in the Java 17 client unless upgrading the acceptor is explicitly in scope.
-- Customize Ant targets in root `build.xml`. `nbproject\build-impl.xml` is generated and explicitly directs changes to `build.xml`.
+- Keep acceptor changes in the existing `edu.harvard.fas.zfeledy.fiximulator` packages and compatible with Java 17.
+- Configure the acceptor Maven build in root `pom.xml`; `nbproject\build-impl.xml` is generated and the old Ant configuration has not been migrated.
 - `FIXimulatorFrame.java` is paired with `FIXimulatorFrame.form`. Preserve NetBeans `GEN-BEGIN`/`GEN-END` regions and keep form/layout changes synchronized through the form editor; put behavior in the existing event handlers or core methods.
 - Preserve collection/table-model callback registration when changing initialization or adding validation harnesses. Several collection mutations assume a model has already registered, and table models obtain shared state through static accessors.
 - FIX status, side, type, and time-in-force values are stored as protocol characters; model getters also provide display strings. Use `getFIX...` accessors and QuickFIX field constants for outgoing messages rather than UI labels.
