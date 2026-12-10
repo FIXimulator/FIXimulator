@@ -11,6 +11,7 @@
 package edu.harvard.fas.zfeledy.fiximulator.core;
 
 import quickfix.FieldNotFound;
+import quickfix.Message;
 import quickfix.field.ClOrdID;
 import quickfix.field.OrdType;
 import quickfix.field.OrderQty;
@@ -57,6 +58,109 @@ public class Order implements Cloneable {
     
     public Order () {
         ID = generateID();
+    }
+
+    public static Order fromNewOrder(Message message) {
+        Order order = new Order();
+        order.setClientID(stringField(message, ClOrdID.FIELD));
+        order.setSide(charField(message, Side.FIELD));
+        order.setSymbol(stringField(message, Symbol.FIELD));
+        order.setType(charField(message, OrdType.FIELD));
+        order.setQuantity(doubleField(message, OrderQty.FIELD));
+        order.setOpen(order.getQuantity());
+        order.setTif(optionalCharField(message, TimeInForce.FIELD, '0'));
+        order.setLimit(doubleField(message, Price.FIELD));
+        order.setSecurityID(optionalStringField(message, SecurityID.FIELD));
+        order.setIdSource(optionalStringField(message, IDSource.FIELD));
+        return order;
+    }
+
+    public static Order fromCancelRequest(Message message) {
+        Order order = new Order();
+        order.setClientID(stringField(message, ClOrdID.FIELD));
+        order.setOrigClientID(stringField(message, OrigClOrdID.FIELD));
+        copyOriginalOrder(order);
+        order.setSide(optionalCharField(message, Side.FIELD, order.getFIXSide()));
+        order.setSymbol(optionalStringField(message, Symbol.FIELD, order.getSymbol()));
+        order.setSecurityID(optionalStringField(message, SecurityID.FIELD, order.getSecurityID()));
+        order.setIdSource(optionalStringField(message, IDSource.FIELD, order.getIdSource()));
+        return order;
+    }
+
+    public static Order fromReplaceRequest(Message message) {
+        Order order = new Order();
+        order.setClientID(stringField(message, ClOrdID.FIELD));
+        order.setOrigClientID(stringField(message, OrigClOrdID.FIELD));
+        copyOriginalOrder(order);
+        order.setSide(optionalCharField(message, Side.FIELD, order.getFIXSide()));
+        order.setSymbol(optionalStringField(message, Symbol.FIELD, order.getSymbol()));
+        order.setType(optionalCharField(message, OrdType.FIELD, order.getFIXType()));
+        order.setTif(optionalCharField(message, TimeInForce.FIELD, order.getFIXTif()));
+        order.setQuantity(optionalDoubleField(message, OrderQty.FIELD, order.getQuantity()));
+        order.setOpen(Math.max(0, order.getQuantity() - order.getExecuted()));
+        order.setLimit(optionalDoubleField(message, Price.FIELD, order.getLimit()));
+        order.setSecurityID(optionalStringField(message, SecurityID.FIELD, order.getSecurityID()));
+        order.setIdSource(optionalStringField(message, IDSource.FIELD, order.getIdSource()));
+        return order;
+    }
+
+    private static void copyOriginalOrder(Order order) {
+        Order previous = FIXimulator.getApplication().getOrders()
+                .getOrder(order.getOrigClientID());
+        if (previous != null) {
+            order.setOpen(previous.getOpen());
+            order.setExecuted(previous.getExecuted());
+            order.setQuantity(previous.getQuantity());
+            order.setLimit(previous.getLimit());
+            order.setAvgPx(previous.getAvgPx());
+            order.setStatus(previous.getFIXStatus());
+            order.setType(previous.getFIXType());
+            order.setTif(previous.getFIXTif());
+            order.setSide(previous.getFIXSide());
+            order.setSymbol(previous.getSymbol());
+            order.setSecurityID(previous.getSecurityID());
+            order.setIdSource(previous.getIdSource());
+        }
+    }
+
+    private static String stringField(Message message, int tag) {
+        return optionalStringField(message, tag, null);
+    }
+
+    private static String optionalStringField(Message message, int tag) {
+        return optionalStringField(message, tag, null);
+    }
+
+    private static String optionalStringField(Message message, int tag, String fallback) {
+        try {
+            return message.isSetField(tag) ? message.getString(tag) : fallback;
+        } catch (FieldNotFound ex) {
+            return fallback;
+        }
+    }
+
+    private static char charField(Message message, int tag) {
+        return optionalCharField(message, tag, '\0');
+    }
+
+    private static char optionalCharField(Message message, int tag, char fallback) {
+        try {
+            return message.isSetField(tag) ? message.getChar(tag) : fallback;
+        } catch (FieldNotFound ex) {
+            return fallback;
+        }
+    }
+
+    private static double doubleField(Message message, int tag) {
+        return optionalDoubleField(message, tag, 0);
+    }
+
+    private static double optionalDoubleField(Message message, int tag, double fallback) {
+        try {
+            return message.isSetField(tag) ? message.getDouble(tag) : fallback;
+        } catch (FieldNotFound ex) {
+            return fallback;
+        }
     }
     
     public Order( quickfix.fix42.NewOrderSingle message ) {

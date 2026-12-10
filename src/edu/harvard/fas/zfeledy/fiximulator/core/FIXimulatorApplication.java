@@ -19,6 +19,7 @@ import java.util.Date;
 import java.util.Random;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.math.BigDecimal;
 
 import javax.swing.JLabel;
 import quickfix.Application;
@@ -50,6 +51,9 @@ import quickfix.field.IOIRefID;
 import quickfix.field.IOIShares;
 import quickfix.field.IOITransType;
 import quickfix.field.IOIID;
+import edu.harvard.fas.zfeledy.fiximulator.core.matching.MatchingEngine;
+import edu.harvard.fas.zfeledy.fiximulator.core.matching.MatchingEvent;
+import edu.harvard.fas.zfeledy.fiximulator.core.matching.MatchingOrder;
 import quickfix.field.LastPx;
 import quickfix.field.LastShares;
 import quickfix.field.LeavesQty;
@@ -82,11 +86,12 @@ public class FIXimulatorApplication extends MessageCracker
     private LogMessageSet messages;
     private SessionSettings settings;
     private SessionID currentSession;
-    private DataDictionary dictionary;
     private Random random = new Random();
     private IOIset iois = null;
     private OrderSet orders = null;
     private ExecutionSet executions = null;
+    private final MatchingEngine matchingEngine = new MatchingEngine();
+    private final boolean matchingEngineEnabled;
     
     public FIXimulatorApplication( SessionSettings settings, 
             LogMessageSet messages ){
@@ -95,6 +100,13 @@ public class FIXimulatorApplication extends MessageCracker
             iois = new IOIset();
             orders = new OrderSet();
             executions = new ExecutionSet();
+            boolean matchingEnabled = false;
+            try {
+                matchingEnabled = settings.getBool("FIXimulatorMatchingEngine");
+            } catch (Exception ex) {
+                // Preserve manual/automatic simulated fills when no matching setting exists.
+            }
+            matchingEngineEnabled = matchingEnabled;
     }
 	
     public void onCreate( SessionID sessionID ) {}
@@ -102,7 +114,7 @@ public class FIXimulatorApplication extends MessageCracker
     public void onLogon( SessionID sessionID ) {
         connected = true;
         currentSession = sessionID;
-        dictionary = Session.lookupSession(currentSession).getDataDictionary();
+        getApplicationDictionary(sessionID);
         if (connectedStatus != null)
             connectedStatus.setIcon(new javax.swing.ImageIcon(getClass()
             .getResource("/edu/harvard/fas/zfeledy/fiximulator/ui/green.gif")));
@@ -111,8 +123,10 @@ public class FIXimulatorApplication extends MessageCracker
     public void onLogout( SessionID sessionID ) {
     	connected = false;
     	currentSession = null;
-        connectedStatus.setIcon(new javax.swing.ImageIcon(getClass()
-            .getResource("/edu/harvard/fas/zfeledy/fiximulator/ui/red.gif")));
+        if (connectedStatus != null) {
+            connectedStatus.setIcon(new javax.swing.ImageIcon(getClass()
+                    .getResource("/edu/harvard/fas/zfeledy/fiximulator/ui/red.gif")));
+        }
     }
 	
     // IndicationofInterest handling
@@ -124,8 +138,28 @@ public class FIXimulatorApplication extends MessageCracker
     public void onMessage( quickfix.fix42.NewOrderSingle message, 
             SessionID sessionID )
     	throws FieldNotFound, UnsupportedMessageType, IncorrectTagValue {
-        Order order = new Order( message );
+        handleNewOrder(new Order(message));
+    }
+
+    public void onMessage( quickfix.fix50sp1.NewOrderSingle message,
+            SessionID sessionID )
+            throws FieldNotFound, UnsupportedMessageType, IncorrectTagValue {
+        handleNewOrder(Order.fromNewOrder(message));
+    }
+
+    public void onMessage( quickfix.fix50sp2.NewOrderSingle message,
+            SessionID sessionID )
+            throws FieldNotFound, UnsupportedMessageType, IncorrectTagValue {
+        handleNewOrder(Order.fromNewOrder(message));
+    }
+
+    private void handleNewOrder(Order order) {
         order.setReceivedOrder( true );
+        if (matchingEngineEnabled) {
+            orders.add(order, false);
+            submitToMatchingEngine(order);
+            return;
+        }
         if ( executorStarted ) {
             orders.add( order, true );
             executorThread.interrupt();
@@ -145,9 +179,29 @@ public class FIXimulatorApplication extends MessageCracker
     public void onMessage( quickfix.fix42.OrderCancelRequest message, 
             SessionID sessionID )
     	throws FieldNotFound, UnsupportedMessageType, IncorrectTagValue {
-        Order order = new Order( message );
+        handleCancelRequest(new Order(message));
+    }
+
+    public void onMessage( quickfix.fix50sp1.OrderCancelRequest message,
+            SessionID sessionID )
+            throws FieldNotFound, UnsupportedMessageType, IncorrectTagValue {
+        handleCancelRequest(Order.fromCancelRequest(message));
+    }
+
+    public void onMessage( quickfix.fix50sp2.OrderCancelRequest message,
+            SessionID sessionID )
+            throws FieldNotFound, UnsupportedMessageType, IncorrectTagValue {
+        handleCancelRequest(Order.fromCancelRequest(message));
+    }
+
+    private void handleCancelRequest(Order order) {
         order.setReceivedCancel( true );
         orders.add( order, false );
+        if (matchingEngineEnabled) {
+            applyMatchingEvents(matchingEngine.cancel(
+                    order.getOrigClientID(), order.getClientID()));
+            return;
+        }
         boolean autoPending = false;
         boolean autoCancel = false;
         try {
@@ -166,9 +220,35 @@ public class FIXimulatorApplication extends MessageCracker
     public void onMessage( quickfix.fix42.OrderCancelReplaceRequest message, 
             SessionID sessionID )
     	throws FieldNotFound, UnsupportedMessageType, IncorrectTagValue {
-        Order order = new Order( message );
+        handleReplaceRequest(new Order(message));
+    }
+
+    public void onMessage( quickfix.fix50sp1.OrderCancelReplaceRequest message,
+            SessionID sessionID )
+            throws FieldNotFound, UnsupportedMessageType, IncorrectTagValue {
+        handleReplaceRequest(Order.fromReplaceRequest(message));
+    }
+
+    public void onMessage( quickfix.fix50sp2.OrderCancelReplaceRequest message,
+            SessionID sessionID )
+            throws FieldNotFound, UnsupportedMessageType, IncorrectTagValue {
+        handleReplaceRequest(Order.fromReplaceRequest(message));
+    }
+
+    private void handleReplaceRequest(Order order) {
         order.setReceivedReplace( true );
         orders.add( order, false );
+        if (matchingEngineEnabled) {
+            MatchingOrder replacement = toMatchingOrder(order);
+            if (replacement == null) {
+                order.setReceivedReplace(false);
+                reject(order);
+            } else {
+                applyMatchingEvents(matchingEngine.replace(
+                        order.getOrigClientID(), replacement));
+            }
+            return;
+        }
         boolean autoPending = false;
         boolean autoCancel = false;
         try {
@@ -181,6 +261,52 @@ public class FIXimulatorApplication extends MessageCracker
         if ( autoCancel ) {
             replace(order);
         }
+    }
+
+    public void onMessage(quickfix.fix42.OrderStatusRequest message,
+            SessionID sessionID)
+            throws FieldNotFound, UnsupportedMessageType, IncorrectTagValue {
+        handleOrderStatusRequest(message);
+    }
+
+    public void onMessage(quickfix.fix50sp1.OrderStatusRequest message,
+            SessionID sessionID)
+            throws FieldNotFound, UnsupportedMessageType, IncorrectTagValue {
+        handleOrderStatusRequest(message);
+    }
+
+    public void onMessage(quickfix.fix50sp2.OrderStatusRequest message,
+            SessionID sessionID)
+            throws FieldNotFound, UnsupportedMessageType, IncorrectTagValue {
+        handleOrderStatusRequest(message);
+    }
+
+    private void handleOrderStatusRequest(Message request) throws FieldNotFound {
+        Order order = null;
+        if (request.isSetField(ClOrdID.FIELD)) {
+            order = orders.getOrder(request.getString(ClOrdID.FIELD));
+        }
+        if (order == null && request.isSetField(OrderID.FIELD)) {
+            order = orders.getOrder(request.getString(OrderID.FIELD));
+        }
+        if (order == null) {
+            Message reject = new Message();
+            reject.getHeader().setString(quickfix.field.MsgType.FIELD, "j");
+            reject.setString(quickfix.field.RefMsgType.FIELD, "H");
+            reject.setInt(quickfix.field.BusinessRejectReason.FIELD, 0);
+            reject.setString(quickfix.field.Text.FIELD,
+                    "OrderStatusRequest did not identify a known order");
+            sendMessage(reject);
+            return;
+        }
+
+        Execution status = new Execution(order);
+        status.setExecType(ExecType.ORDER_STATUS);
+        status.setExecTranType(ExecTransType.STATUS);
+        status.setLeavesQty(order.getOpen());
+        status.setCumQty(order.getExecuted());
+        status.setAvgPx(order.getAvgPx());
+        sendExecution(status);
     }
 
     // OrderCancelReject handling
@@ -210,15 +336,23 @@ public class FIXimulatorApplication extends MessageCracker
     public void fromApp( Message message, SessionID sessionID ) 
         throws FieldNotFound, IncorrectDataFormat, 
             IncorrectTagValue, UnsupportedMessageType {
-    	messages.add(message, true, dictionary, sessionID);
+        messages.add(message, true, getApplicationDictionary(sessionID), sessionID);
         crack(message, sessionID);
     }
 
     public void toApp( Message message, SessionID sessionID ) throws DoNotSend {
-    	try {
-            messages.add(message, false, dictionary, sessionID);
-            crack(message, sessionID);
+        try {
+            messages.add(message, false, getApplicationDictionary(sessionID), sessionID);
         } catch (Exception e) {	e.printStackTrace(); }
+    }
+
+    private DataDictionary getApplicationDictionary(SessionID sessionID) {
+        Session session = Session.lookupSession(sessionID);
+        if (sessionID.getBeginString().equals("FIXT.1.1")) {
+            return session.getDataDictionaryProvider()
+                    .getApplicationDataDictionary(session.getTargetDefaultApplicationVersionID());
+        }
+        return session.getDataDictionary();
     }
     
     public void fromAdmin( Message message, SessionID sessionID ) 
@@ -252,6 +386,137 @@ public class FIXimulatorApplication extends MessageCracker
     
     public SessionSettings getSettings() {
         return settings;
+    }
+
+    public MatchingEngine getMatchingEngine() {
+        return matchingEngine;
+    }
+
+    private void submitToMatchingEngine(Order order) {
+        MatchingOrder matchingOrder = toMatchingOrder(order);
+        if (matchingOrder == null) {
+            reject(order);
+            return;
+        }
+        applyMatchingEvents(matchingEngine.submit(matchingOrder));
+    }
+
+    private MatchingOrder toMatchingOrder(Order order) {
+        MatchingOrder.Side side;
+        if (order.getFIXSide() == Side.BUY) {
+            side = MatchingOrder.Side.BUY;
+        } else if (order.getFIXSide() == Side.SELL) {
+            side = MatchingOrder.Side.SELL;
+        } else {
+            return null;
+        }
+
+        MatchingOrder.Type type;
+        if (order.getFIXType() == quickfix.field.OrdType.MARKET) {
+            type = MatchingOrder.Type.MARKET;
+        } else if (order.getFIXType() == quickfix.field.OrdType.LIMIT) {
+            type = MatchingOrder.Type.LIMIT;
+        } else {
+            return null;
+        }
+
+        MatchingOrder.TimeInForce timeInForce;
+        switch (order.getFIXTif()) {
+            case '0':
+                timeInForce = MatchingOrder.TimeInForce.DAY;
+                break;
+            case '1':
+                timeInForce = MatchingOrder.TimeInForce.GOOD_TILL_CANCEL;
+                break;
+            case '3':
+                timeInForce = MatchingOrder.TimeInForce.IMMEDIATE_OR_CANCEL;
+                break;
+            case '4':
+                timeInForce = MatchingOrder.TimeInForce.FILL_OR_KILL;
+                break;
+            default:
+                return null;
+        }
+
+        try {
+            return new MatchingOrder(order.getClientID(), order.getSymbol(), side, type,
+                    timeInForce, BigDecimal.valueOf(order.getQuantity()),
+                    type == MatchingOrder.Type.LIMIT
+                            ? BigDecimal.valueOf(order.getLimit()) : null);
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
+    private void applyMatchingEvents(java.util.List<MatchingEvent> events) {
+        for (MatchingEvent event : events) {
+            Order order = orders.getOrder(event.clientOrderId());
+            if (order == null) {
+                throw new IllegalStateException(
+                        "Matching event references an order not in the order collection: "
+                                + event.clientOrderId());
+            }
+            switch (event.type()) {
+                case ACCEPTED:
+                    acknowledge(order);
+                    break;
+                case RESTING:
+                    break;
+                case REJECTED:
+                    if (event.relatedOrderId() == null) {
+                        reject(order);
+                    } else {
+                        rejectCancelReplace(order, order.isReceivedCancel());
+                    }
+                    break;
+                case TRADE:
+                    Execution execution = new Execution(order);
+                    execution.setLastShares(event.quantity().doubleValue());
+                    execution.setLastPx(event.price().doubleValue());
+                    execute(execution);
+                    break;
+                case CANCELLED: {
+                    Order cancelledOrder = orders.getOrder(event.relatedOrderId());
+                    if (cancelledOrder != null) {
+                        cancelledOrder.setStatus(OrdStatus.CANCELED);
+                        cancelledOrder.setOpen(0);
+                    }
+                    cancel(order);
+                    break;
+                }
+                case REPLACED: {
+                    Order replacedOrder = orders.getOrder(event.relatedOrderId());
+                    if (replacedOrder != null) {
+                        replacedOrder.setStatus(OrdStatus.REPLACED);
+                        replacedOrder.setOpen(0);
+                    }
+                    order.setOpen(event.leavesQuantity().doubleValue());
+                    replace(order);
+                    break;
+                }
+                case EXPIRED:
+                    expire(order, event.leavesQuantity().doubleValue());
+                    break;
+                default:
+                    throw new IllegalStateException("Unsupported matching event: " + event.type());
+            }
+        }
+    }
+
+    private void expire(Order order, double leavesQuantity) {
+        order.setStatus(OrdStatus.EXPIRED);
+        order.setOpen(leavesQuantity);
+        order.setReceivedOrder(false);
+        order.setReceivedCancel(false);
+        order.setReceivedReplace(false);
+        Execution expired = new Execution(order);
+        expired.setExecType(ExecType.EXPIRED);
+        expired.setExecTranType(ExecTransType.NEW);
+        expired.setLeavesQty(leavesQuantity);
+        expired.setCumQty(order.getExecuted());
+        expired.setAvgPx(order.getAvgPx());
+        sendExecution(expired);
+        orders.update();
     }
     
     public void saveSettings() {
@@ -317,6 +582,7 @@ public class FIXimulatorApplication extends MessageCracker
     public void cancel( Order order ) {
         Execution cancel = new Execution(order);
         order.setStatus(OrdStatus.CANCELED);
+        order.setOpen(0);
         cancel.setExecType(ExecType.CANCELED);
         cancel.setExecTranType(ExecTransType.NEW);
         cancel.setLeavesQty(order.getOpen());
@@ -509,15 +775,15 @@ public class FIXimulatorApplication extends MessageCracker
         // Add OnBehalfOfCompID
         if ( sendoboCompID && !oboCompID.equals("") ) {
             OnBehalfOfCompID onBehalfOfCompID = new OnBehalfOfCompID(oboCompID);
-            Header header = (Header) message.getHeader();
-            header.set( onBehalfOfCompID );			
+            quickfix.FieldMap header = message.getHeader();
+            header.setString(OnBehalfOfCompID.FIELD, onBehalfOfCompID.getValue());
         }
 
         // Add OnBehalfOfSubID
         if ( sendoboSubID && !oboSubID.equals("") ) {
             OnBehalfOfSubID onBehalfOfSubID = new OnBehalfOfSubID(oboSubID);
-            Header header = (Header) message.getHeader();
-            header.set( onBehalfOfSubID );			
+            quickfix.FieldMap header = message.getHeader();
+            header.setString(OnBehalfOfSubID.FIELD, onBehalfOfSubID.getValue());
         }
         
         // Send actual message
@@ -624,6 +890,11 @@ public class FIXimulatorApplication extends MessageCracker
     
     public void sendExecution( Execution execution ) {
         Order order = execution.getOrder();
+        if (currentSession != null
+                && "FIXT.1.1".equals(currentSession.getBeginString())) {
+            sendFix50Execution(execution, order);
+            return;
+        }
         
         // *** Required fields ***
         // OrderID (37)
@@ -683,9 +954,6 @@ public class FIXimulatorApplication extends MessageCracker
         executionReport.set(new OrderQty(execution.getOrder().getQuantity()));
         executionReport.set(new LastShares(execution.getLastShares()));
         executionReport.set(new LastPx(execution.getLastPx()));
-        System.out.println("Setting...");
-        System.out.println("SecurityID: " + order.getSecurityID());
-        System.out.println("IDSource: " + order.getIdSource());
         if( order.getSecurityID() != null 
             && order.getIdSource()!= null) {
             executionReport.set(new SecurityID(order.getSecurityID()));
@@ -694,6 +962,41 @@ public class FIXimulatorApplication extends MessageCracker
         
         // *** Send message ***
         sendMessage(executionReport);
+        executions.add(execution);
+    }
+
+    private void sendFix50Execution(Execution execution, Order order) {
+        Message report = new Message();
+        report.getHeader().setString(quickfix.field.MsgType.FIELD, "8");
+        report.setString(OrderID.FIELD, order.getID());
+        report.setString(ExecID.FIELD, execution.getID());
+        char execType = execution.getFIXExecType();
+        if (execType == ExecType.PARTIAL_FILL || execType == ExecType.FILL) {
+            execType = ExecType.TRADE;
+        }
+        report.setChar(ExecType.FIELD, execType);
+        report.setChar(OrdStatus.FIELD, order.getFIXStatus());
+        report.setChar(Side.FIELD, order.getFIXSide());
+        report.setString(Symbol.FIELD, order.getSymbol());
+        report.setString(LeavesQty.FIELD, Double.toString(execution.getLeavesQty()));
+        report.setString(CumQty.FIELD, Double.toString(execution.getCumQty()));
+        report.setString(AvgPx.FIELD, Double.toString(execution.getAvgPx()));
+        report.setString(ClOrdID.FIELD, order.getClientID());
+        report.setString(OrderQty.FIELD, Double.toString(order.getQuantity()));
+        if (order.getOrigClientID() != null) {
+            report.setString(OrigClOrdID.FIELD, order.getOrigClientID());
+        }
+        if (execution.getLastShares() > 0) {
+            report.setString(LastShares.FIELD, Double.toString(execution.getLastShares()));
+            report.setString(LastPx.FIELD, Double.toString(execution.getLastPx()));
+        }
+        if (order.getSecurityID() != null) {
+            report.setString(SecurityID.FIELD, order.getSecurityID());
+        }
+        if (order.getIdSource() != null) {
+            report.setString(IDSource.FIELD, order.getIdSource());
+        }
+        sendMessage(report);
         executions.add(execution);
     }
     

@@ -30,11 +30,11 @@ public class ExecutionSet {
         while ( executions.size() > limit ) {
             executions.remove(0);
         }
-        executionTableModel.update();
+        if (executionTableModel != null) executionTableModel.update();
     }
 
     public void update () {
-        executionTableModel.update();
+        if (executionTableModel != null) executionTableModel.update();
     }
     
     public void addCallback(ExecutionTableModel executionTableModel){

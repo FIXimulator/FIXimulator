@@ -30,7 +30,7 @@ public class IOIset {
         while ( iois.size() > limit ) {
             iois.remove(0);
         }
-        ioiTableModel.update();
+        if (ioiTableModel != null) ioiTableModel.update();
     }
     
     public void addCallback(IOITableModel ioiTableModel){

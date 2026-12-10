@@ -42,7 +42,7 @@ public class LogMessageSet {
                     messages.remove(0);
                 }
 		//call back to the model to update
-		model.update();		
+		if (model != null) model.update();
 	}
 	
 	public LogMessage getMessage( int i ) {

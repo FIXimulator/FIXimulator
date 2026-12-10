@@ -267,23 +267,59 @@ Use this only if you set `FIXimulatorLogToDB=Y`.
 
 ---
 
-## 🛣 Possible Implementations / Roadmap
+## 🧪 Configurable QA Engine: Current Support and Gaps
 
-### Next steps: configurable QA engine
+The original FIX 4.2 profile remains the default. Additional profiles and feeds are experimental QA tooling, not exchange-certified implementations.
 
-The Java 17/QuickFIX/J upgrade is in place, but the additional FIX profiles, matching engine and market-data feeds below are **not implemented**. The simulator currently supports FIX 4.2 only; it is not exchange-certified.
+| Capability | Current support |
+| --- | --- |
+| DSE FIX | FIXT 1.1 / FIX 5.0 SP1 preset: `config/FIXimulator_DSE_FIX50SP1.cfg` |
+| CSE FIX | FIXT 1.1 / FIX 5.0 SP2 preset: `config/FIXimulator_CSE_FIX50SP2.cfg`; CSE tag 1040 uses `OrderReference` in FIX messages |
+| Matching | Optional deterministic price-time matching, partial fills, cancel/replace, DAY/GTC/IOC/FOK; enable `FIXimulatorMatchingEngine=Y` |
+| Nasdaq ITCH | Initial ITCH 5.0 order-book messages over SoupBinTCP 4.0, with login, in-memory sequencing and replay |
+| CSE FAST | OpenFAST snapshots and incremental price-level updates over configurable UDP multicast, using `config/spec/CSE/FAST_TEMPLATE.xml`; FAST tag 1040 is the distinct `SecondaryTradeID` field |
 
-1. **Selectable FIX profiles:** preserve the existing FIX 4.2 behavior and add configurable FIXT 1.1 profiles for DSE FIX 5.0 SP1 and CSE FIX 5.0 SP2. Load the respective transport and application dictionaries, implement order, cancel, replace and execution-report handling, and preserve exchange-specific fields. For CSE FIX messages, resolve the duplicate tag 1040 as `OrderReference`; the separate FAST template's `SecondaryTradeID` is a different message context.
-2. **Shared order book:** implement a deterministic, price-time-priority matching engine for both sides, partial/full fills, cancellation and amendment, and the applicable order types and time-in-force rules. Drive FIX reports and both market-data feeds from the same ordered events. Keep the existing FIX 4.2 mode available.
-3. **ITCH output:** add configurable Nasdaq TotalView-ITCH 5.0 over SoupBinTCP 4.0, including session login, sequencing, replay and order-book updates.
-4. **FAST output:** use OpenFAST and the supplied Millennium Exchange `FAST_TEMPLATE.xml`. Support UDP multicast real-time feeds and TCP snapshot and replay channels, including sequencing, recovery and market-by-order/market-by-price data. Verify interoperability with the supplied FAST client.
-5. **Certification-oriented tests:** use the supplied CSE Millennium Exchange and DSE FIX certification workbooks as scenario references. Cover logon/logout, heartbeats, test requests, sequence gaps, resend and gap fills, rejects, order lifecycle and market-data snapshots/recovery. DSE session case S1 also requires position reports; CSE includes a separate FAST market-data sheet. Use isolated ports and stores, and never commit credentials or raw sensitive message logs from the workbooks.
+### Headless run
+
+Build from the repository root, then invoke the QA runner with a profile path:
+
+```text
+mvn -B package
+java -cp target/fiximulator-0.41.jar edu.harvard.fas.zfeledy.fiximulator.core.FIXimulatorQaRunner config/FIXimulator_CSE_FIX50SP2.cfg
+```
+
+The runner starts the acceptor without Swing. Keep execution from the repository root because configuration, dictionaries, instruments, stores and logs use working-directory-relative paths.
+
+### Feed configuration
+
+Set `FIXimulatorITCHOutput=Y` to start the SoupBinTCP server and `FIXimulatorFastOutput=Y` to publish FAST multicast updates. Both require `FIXimulatorMatchingEngine=Y`. Configure the ITCH bind address/port, session ID, and QA username/password in the selected `.cfg`; the checked-in credentials are test placeholders. Set the FAST template path, multicast group, port, and depth to match the consuming client. Both outputs are disabled by default.
+
+These are initial output paths rather than full certification implementations. ITCH replay history is in memory and resets when the process restarts. FAST TCP snapshot/replay channels, full recovery sequencing and client interoperability remain unimplemented; the supplied CSE/DSE workbooks have not yet been replayed end-to-end. Exchange-specific order rules, market phases, position reporting and other message families also need certification-driven coverage.
+
+### Progress report and next steps
+
+**Implemented and locally validated**
+
+- Java 17 / QuickFIX/J acceptor build, while retaining FIX 4.2 as the default profile.
+- DSE FIX 5.0 SP1 and CSE FIX 5.0 SP2 FIXT presets, typed order handlers, and a deterministic matching engine with unit and socket-level tests.
+- Initial ITCH 5.0 message encoding and SoupBinTCP login, sequenced delivery, heartbeat, reconnect and in-memory replay support.
+- Initial CSE FAST snapshot/incremental encoding through the supplied template and configurable UDP multicast output.
+- Headless profile loading and README/configuration guidance.
+
+The latest local acceptor validation passed with `mvn -B -q -o package`. No exchange certification workbook or external market-data client has been run, so the implemented protocol coverage is not yet certified.
+
+**Remaining work, in order**
+
+1. Replay the supplied DSE and CSE certification cases in isolated configurations; add automated cases for session recovery, rejects, DSE position reports, and the complete tested order lifecycle.
+2. Verify ITCH packet fields and SoupBinTCP session behavior against an independent client, including login rejection, heartbeat timing, replay boundaries, and order replace/cancel/trade sequences.
+3. Implement FAST TCP snapshot/replay channels and recovery sequencing, then verify both TCP and multicast output against the supplied FAST client and its configured channel endpoints.
+4. Expand exchange-specific order validation, market phases, and unsupported FIX message families based on workbook results; keep unsupported requirements explicitly documented.
+5. Run the full QA scenarios against FIX 4.2, DSE, and CSE profiles and update this report only when the corresponding tests pass.
 
 ### Other possible improvements
 
 ### Near term: usability and testing
 
-- **Headless mode** — run the acceptor without the Swing UI, for CI pipelines and scripted tests.
 - **Scripted scenarios** — describe a sequence of client actions and expected responses in a text file and replay it against the acceptor.
 - **Configurable instruments and prices** — generate `instruments.xml` from a CSV or market-data snapshot.
 

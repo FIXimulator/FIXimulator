@@ -6,13 +6,14 @@ Use `.github\copilot-instructions.md` for build/test commands, architecture, and
 
 - Determine whether the task affects the Ant/NetBeans acceptor, Maven console initiator, or their FIX contract before changing dependencies or language features. They do not share a build or QuickFIX/J version.
 - Trace protocol behavior through the typed handler in `FIXimulatorApplication`, the affected `Order`/`Execution` state, outgoing report construction, and the corresponding Swing action. For client changes, trace console dispatch through the sent message and received execution-report handling.
-- Treat the README roadmap as proposed work, not existing functionality. Do not assume a headless entry point, deterministic matching engine, or automated scenario harness.
+- Treat the README's remaining-work section as proposed work, not existing functionality. The acceptor has an optional deterministic matching engine, a headless `FIXimulatorQaRunner`, and initial ITCH/FAST output modules; do not assume exchange certification or a complete scenario harness.
 - For GUI changes, account for the paired NetBeans `.form` and generated Java regions. For configuration changes, account for the active configuration's UI save behavior.
 
 ## Validate without disturbing session state
 
 - Build the changed component with its own Maven project and JDK 17 or newer. A successful Maven client build does not validate the acceptor.
 - Run the acceptor tests from the repository root with `mvn -B test` and client tests from `fixclient` with `mvn -B test`.
+- Feed tests cover SoupBinTCP framing/replay, ITCH encoding, and CSE FAST template encoding; they do not establish interoperability with exchange certification systems.
 - For FIX behavior, validate the affected messages against the running acceptor and check reports and order state. Ensure manual acknowledgement or the relevant automation flags match the scenario.
 - Before launching either application, check for an existing simulator on the configured port. Use an isolated configuration/port for additional instances rather than stopping an unrelated process.
 - Manual runs can modify active configuration, tracked logs, and persistent sequence stores. Review these changes separately from source changes.

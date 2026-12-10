@@ -57,7 +57,7 @@ public class InstrumentSet extends DefaultHandler {
             SAXParserFactory factory = SAXParserFactory.newInstance();
             SAXParser saxParser = factory.newSAXParser();
             saxParser.parse( input, this);
-            instrumentModel.update();
+            if (instrumentModel != null) instrumentModel.update();
         } catch ( Exception e ) {
             System.out.println( "Error reading/parsing instrument file." );
             e.printStackTrace();

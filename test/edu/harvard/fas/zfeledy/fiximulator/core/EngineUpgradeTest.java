@@ -2,9 +2,9 @@ package edu.harvard.fas.zfeledy.fiximulator.core;
 
 import java.time.LocalDateTime;
 import java.net.ServerSocket;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JLabel;
 import org.junit.Test;
 import edu.harvard.fas.zfeledy.fiximulator.ui.ExecutionTableModel;
@@ -26,6 +26,7 @@ import quickfix.field.ClOrdID;
 import quickfix.field.HandlInst;
 import quickfix.field.OrdType;
 import quickfix.field.OrderQty;
+import quickfix.field.OrigClOrdID;
 import quickfix.field.Price;
 import quickfix.field.Side;
 import quickfix.field.Symbol;
@@ -35,6 +36,11 @@ import quickfix.fix42.NewOrderSingle;
 import static org.junit.Assert.*;
 
 public class EngineUpgradeTest {
+    private static final SessionSettings APP_SETTINGS = matchingSettings();
+    private static final LogMessageSet APP_LOGS = new LogMessageSet();
+    private static final FIXimulatorApplication APP =
+            new FIXimulatorApplication(APP_SETTINGS, APP_LOGS);
+
     @Test
     public void fix42OrderAndMessageDetailsRemainAvailable() throws Exception {
         NewOrderSingle message = new NewOrderSingle(new ClOrdID("test-order"),
@@ -62,6 +68,12 @@ public class EngineUpgradeTest {
         assertTrue(log.getLogFields().stream().anyMatch(f -> f.getTag() == 11));
     }
 
+    private static SessionSettings matchingSettings() {
+        SessionSettings settings = new SessionSettings();
+        settings.setBool("FIXimulatorMatchingEngine", true);
+        return settings;
+    }
+
     @Test
     public void messageCrackerStillDispatchesFix42Handlers() throws Exception {
         FIXimulatorApplication app = new FIXimulatorApplication(
@@ -77,15 +89,169 @@ public class EngineUpgradeTest {
     }
 
     @Test
+    public void suppliedExchangeTransportAndApplicationDictionariesLoad() throws Exception {
+        new DataDictionary("config/spec/DSE/FIXT11.xml");
+        new DataDictionary("config/spec/DSE/FIX50SP1.xml");
+        new DataDictionary("config/spec/CSE/FIXT11.xml");
+        DataDictionary cse = new DataDictionary("config/spec/CSE/FIX50SP2.xml");
+        assertEquals("OrderReference", cse.getFieldName(1040));
+    }
+
+    @Test
+    public void fixT11SessionSupportsCseFix50Sp2OrderLifecycle() throws Exception {
+        assertFixTOrderSession("config/spec/CSE/FIXT11.xml",
+                "config/spec/CSE/FIX50SP2.xml", "9", "fixt-cse-order");
+    }
+
+    @Test
+    public void fixT11SessionSupportsDseFix50Sp1OrderLifecycle() throws Exception {
+        assertFixTOrderSession("config/spec/DSE/FIXT11.xml",
+                "config/spec/DSE/FIX50SP1.xml", "8", "fixt-dse-order");
+    }
+
+    private void assertFixTOrderSession(String transportDictionary,
+            String appDictionary, String version, String clOrdId) throws Exception {
+        int port;
+        try (ServerSocket socket = new ServerSocket(0)) {
+            port = socket.getLocalPort();
+        }
+        SessionID serverId = new SessionID("FIXT.1.1", "TESTSERVER", "TESTCLIENT");
+        SessionID clientId = new SessionID("FIXT.1.1", "TESTCLIENT", "TESTSERVER");
+        SessionSettings serverSettings = fixTSettings(serverId, "acceptor", port,
+                transportDictionary, appDictionary, version);
+        SessionSettings clientSettings = fixTSettings(clientId, "initiator", port,
+                transportDictionary, appDictionary, version);
+        LogMessageSet logs = APP_LOGS;
+        FIXimulatorApplication app = APP;
+        java.lang.reflect.Field application = FIXimulator.class.getDeclaredField("application");
+        java.lang.reflect.Field messages = FIXimulator.class.getDeclaredField("messages");
+        application.setAccessible(true);
+        messages.setAccessible(true);
+        Object previousApp = application.get(null);
+        Object previousMessages = messages.get(null);
+        SocketAcceptor acceptor = null;
+        SocketInitiator initiator = null;
+        try {
+            application.set(null, app);
+            messages.set(null, logs);
+            new OrderTableModel();
+            new MessageTableModel();
+            new ExecutionTableModel();
+            app.addStatusCallbacks(new JLabel(), new JLabel(), new JLabel());
+            CountDownLatch loggedOn = new CountDownLatch(1);
+            CountDownLatch firstReport = new CountDownLatch(1);
+            CountDownLatch secondReport = new CountDownLatch(1);
+            CountDownLatch thirdReport = new CountDownLatch(1);
+            CountDownLatch reportCount = new CountDownLatch(4);
+            CopyOnWriteArrayList<Message> reports = new CopyOnWriteArrayList<>();
+            ApplicationAdapter client = new ApplicationAdapter() {
+                @Override
+                public void onLogon(SessionID session) {
+                    loggedOn.countDown();
+                }
+
+                @Override
+                public void fromApp(Message message, SessionID session) {
+                    reports.add(message);
+                    if (reports.size() == 1) {
+                        firstReport.countDown();
+                    } else if (reports.size() == 2) {
+                        secondReport.countDown();
+                    } else if (reports.size() == 3) {
+                        thirdReport.countDown();
+                    }
+                    reportCount.countDown();
+                }
+            };
+            ScreenLogFactory quiet = new ScreenLogFactory(false, false, false);
+            acceptor = new SocketAcceptor(app, new MemoryStoreFactory(), serverSettings,
+                    quiet, new DefaultMessageFactory());
+            initiator = new SocketInitiator(client, new MemoryStoreFactory(), clientSettings,
+                    quiet, new DefaultMessageFactory());
+            acceptor.start();
+            initiator.start();
+            assertTrue("FIXT client did not log on", loggedOn.await(15, TimeUnit.SECONDS));
+
+            Message order = new Message();
+            order.getHeader().setString(35, "D");
+            order.setString(ClOrdID.FIELD, clOrdId);
+            order.setChar(Side.FIELD, Side.BUY);
+            order.setUtcTimeStamp(TransactTime.FIELD,
+                    LocalDateTime.of(2026, 1, 1, 12, 0));
+            order.setChar(OrdType.FIELD, OrdType.LIMIT);
+            order.setString(Symbol.FIELD, "IBM");
+            order.setDouble(OrderQty.FIELD, 10);
+            order.setDouble(Price.FIELD, 42.5);
+            assertTrue(Session.sendToTarget(order, clientId));
+            assertTrue("FIX 5.0 SP2 order was not acknowledged",
+                    firstReport.await(15, TimeUnit.SECONDS));
+            assertEquals("8", reports.get(0).getHeader().getString(35));
+            assertEquals("FIXT.1.1", reports.get(0).getHeader().getString(8));
+            assertEquals(clOrdId, reports.get(0).getString(11));
+            Order parsedOrder = FIXimulator.getApplication().getOrders()
+                    .getOrder(clOrdId);
+            assertNotNull(parsedOrder);
+            assertEquals("side/type=" + parsedOrder.getFIXSide() + "/"
+                    + parsedOrder.getFIXType() + ", symbol=" + parsedOrder.getSymbol()
+                    + ", qty=" + parsedOrder.getQuantity(), Side.BUY, parsedOrder.getFIXSide());
+            assertEquals("0", reports.get(0).getString(150));
+
+            String replacedClOrdId = clOrdId + "-replace";
+            Message replace = new Message();
+            replace.getHeader().setString(35, "G");
+            replace.setString(ClOrdID.FIELD, replacedClOrdId);
+            replace.setString(OrigClOrdID.FIELD, clOrdId);
+            replace.setChar(Side.FIELD, Side.BUY);
+            replace.setUtcTimeStamp(TransactTime.FIELD,
+                    LocalDateTime.of(2026, 1, 1, 12, 1));
+            replace.setChar(OrdType.FIELD, OrdType.LIMIT);
+            replace.setString(Symbol.FIELD, "IBM");
+            replace.setDouble(OrderQty.FIELD, 12);
+            replace.setDouble(Price.FIELD, 43);
+            assertTrue(Session.sendToTarget(replace, clientId));
+            assertTrue("FIX 5.0 replace was not acknowledged",
+                    secondReport.await(15, TimeUnit.SECONDS));
+            assertEquals("5", reports.get(1).getString(150));
+            assertEquals(replacedClOrdId, reports.get(1).getString(11));
+
+            Message cancel = new Message();
+            cancel.getHeader().setString(35, "F");
+            cancel.setString(ClOrdID.FIELD, clOrdId + "-cancel");
+            cancel.setString(OrigClOrdID.FIELD, replacedClOrdId);
+            cancel.setChar(Side.FIELD, Side.BUY);
+            cancel.setUtcTimeStamp(TransactTime.FIELD,
+                    LocalDateTime.of(2026, 1, 1, 12, 2));
+            assertTrue(Session.sendToTarget(cancel, clientId));
+            assertTrue("FIX 5.0 cancellation was not acknowledged",
+                    thirdReport.await(15, TimeUnit.SECONDS));
+            assertEquals("4", reports.get(2).getString(150));
+            assertEquals(clOrdId + "-cancel", reports.get(2).getString(11));
+
+            Message statusRequest = new Message();
+            statusRequest.getHeader().setString(35, "H");
+            statusRequest.setString(ClOrdID.FIELD, clOrdId + "-cancel");
+            statusRequest.setChar(Side.FIELD, Side.BUY);
+            assertTrue(Session.sendToTarget(statusRequest, clientId));
+            assertTrue("FIX 5.0 OrderStatusRequest was not answered",
+                    reportCount.await(15, TimeUnit.SECONDS));
+            assertEquals("I", reports.get(3).getString(150));
+            assertEquals("4", reports.get(3).getString(39));
+        } finally {
+            if (initiator != null) initiator.stop(true);
+            if (acceptor != null) acceptor.stop(true);
+            application.set(null, previousApp);
+            messages.set(null, previousMessages);
+        }
+    }
+
+    @Test
     public void fix42SessionAcknowledgesAnOrder() throws Exception {
         int port;
         try (ServerSocket socket = new ServerSocket(0)) {
             port = socket.getLocalPort();
         }
-        SessionSettings appSettings = new SessionSettings();
-        appSettings.setBool("FIXimulatorAutoAcknowledge", true);
-        LogMessageSet logs = new LogMessageSet();
-        FIXimulatorApplication app = new FIXimulatorApplication(appSettings, logs);
+        LogMessageSet logs = APP_LOGS;
+        FIXimulatorApplication app = APP;
         java.lang.reflect.Field application = FIXimulator.class.getDeclaredField("application");
         java.lang.reflect.Field messages = FIXimulator.class.getDeclaredField("messages");
         application.setAccessible(true);
@@ -106,8 +272,9 @@ public class EngineUpgradeTest {
             SessionSettings serverSettings = settings(serverId, "acceptor", port);
             SessionSettings clientSettings = settings(clientId, "initiator", port);
             CountDownLatch loggedOn = new CountDownLatch(1);
-            CountDownLatch acknowledged = new CountDownLatch(1);
-            AtomicReference<Message> report = new AtomicReference<Message>();
+            CountDownLatch firstReport = new CountDownLatch(1);
+            CountDownLatch reportCount = new CountDownLatch(4);
+            CopyOnWriteArrayList<Message> reports = new CopyOnWriteArrayList<>();
             ApplicationAdapter client = new ApplicationAdapter() {
                 @Override
                 public void onLogon(SessionID session) {
@@ -115,8 +282,11 @@ public class EngineUpgradeTest {
                 }
                 @Override
                 public void fromApp(Message message, SessionID session) {
-                    report.set(message);
-                    acknowledged.countDown();
+                    reports.add(message);
+                    if (reports.size() == 1) {
+                        firstReport.countDown();
+                    }
+                    reportCount.countDown();
                 }
             };
             ScreenLogFactory quiet = new ScreenLogFactory(false, false, false);
@@ -127,26 +297,42 @@ public class EngineUpgradeTest {
             acceptor.start();
             initiator.start();
             assertTrue("FIX 4.2 client did not log on", loggedOn.await(15, TimeUnit.SECONDS));
-            NewOrderSingle message = new NewOrderSingle(new ClOrdID("integration-order"),
+            NewOrderSingle restingOrder = new NewOrderSingle(new ClOrdID("resting-order"),
                     new HandlInst('1'), new Symbol("IBM"), new Side(Side.BUY),
                     new TransactTime(LocalDateTime.of(2026, 1, 1, 12, 0)),
                     new OrdType(OrdType.LIMIT));
-            message.set(new OrderQty(10));
-            message.set(new Price(42.5));
+            restingOrder.set(new OrderQty(10));
+            restingOrder.set(new Price(42.5));
+            restingOrder.setField(new Side(Side.SELL));
+            assertTrue(Session.sendToTarget(restingOrder, clientId));
+            assertTrue("FIX 4.2 order was not acknowledged",
+                    firstReport.await(15, TimeUnit.SECONDS));
 
-            assertTrue(Session.sendToTarget(message, clientId));
-            assertTrue("FIX 4.2 order was not acknowledged", acknowledged.await(15, TimeUnit.SECONDS));
-            assertEquals("8", report.get().getHeader().getString(35));
-            assertEquals("integration-order", report.get().getString(11));
-            assertEquals("0", report.get().getString(150));
-            assertEquals(1, table.getRowCount());
-            assertEquals("integration-order", table.getValueAt(0, 11));
+            NewOrderSingle incomingOrder = new NewOrderSingle(new ClOrdID("incoming-order"),
+                    new HandlInst('1'), new Symbol("IBM"), new Side(Side.BUY),
+                    new TransactTime(LocalDateTime.of(2026, 1, 1, 12, 0)),
+                    new OrdType(OrdType.LIMIT));
+            incomingOrder.set(new OrderQty(4));
+            incomingOrder.set(new Price(43));
+            assertTrue(Session.sendToTarget(incomingOrder, clientId));
+            assertTrue("FIX 4.2 matching reports were not received",
+                    reportCount.await(15, TimeUnit.SECONDS));
+            assertEquals(4, reports.size());
+            assertEquals("resting-order", reports.get(0).getString(11));
+            assertEquals("0", reports.get(0).getString(150));
+            assertEquals("incoming-order", reports.get(1).getString(11));
+            assertEquals("0", reports.get(1).getString(150));
+            assertEquals("2", reports.get(2).getString(150));
+            assertEquals("1", reports.get(3).getString(150));
+            assertNotNull(FIXimulator.getApplication().getOrders()
+                    .getOrder("incoming-order"));
         } finally {
             if (initiator != null) initiator.stop(true);
             if (acceptor != null) acceptor.stop(true);
             application.set(null, previousApp);
             messages.set(null, previousMessages);
         }
+
     }
 
     private static SessionSettings settings(SessionID id, String type, int port) {
@@ -157,6 +343,31 @@ public class EngineUpgradeTest {
         settings.setString("HeartBtInt", "5");
         settings.setString("UseDataDictionary", "Y");
         settings.setString("DataDictionary", "FIX42.xml");
+        settings.setString(id, "BeginString", id.getBeginString());
+        settings.setString(id, "SenderCompID", id.getSenderCompID());
+        settings.setString(id, "TargetCompID", id.getTargetCompID());
+        if ("acceptor".equals(type)) {
+            settings.setString(id, "SocketAcceptAddress", "127.0.0.1");
+            settings.setString(id, "SocketAcceptPort", Integer.toString(port));
+        } else {
+            settings.setString(id, "SocketConnectHost", "127.0.0.1");
+            settings.setString(id, "SocketConnectPort", Integer.toString(port));
+            settings.setString(id, "ReconnectInterval", "1");
+        }
+        return settings;
+    }
+
+    private static SessionSettings fixTSettings(SessionID id, String type, int port,
+            String transportDictionary, String appDictionary, String applVerId) {
+        SessionSettings settings = new SessionSettings();
+        settings.setString("ConnectionType", type);
+        settings.setString("StartTime", "00:00:00");
+        settings.setString("EndTime", "00:00:00");
+        settings.setString("HeartBtInt", "5");
+        settings.setString("UseDataDictionary", "Y");
+        settings.setString("TransportDataDictionary", transportDictionary);
+        settings.setString("AppDataDictionary", appDictionary);
+        settings.setString("DefaultApplVerID", applVerId);
         settings.setString(id, "BeginString", id.getBeginString());
         settings.setString(id, "SenderCompID", id.getSenderCompID());
         settings.setString(id, "TargetCompID", id.getTargetCompID());

@@ -31,11 +31,11 @@ public class OrderSet {
         while ( orders.size() > limit ) {
             orders.remove(0);
         }
-        orderTableModel.update();
+        if (orderTableModel != null) orderTableModel.update();
     }
     
     public void update () {
-        orderTableModel.update();
+        if (orderTableModel != null) orderTableModel.update();
     }
     
     public void addCallback(OrderTableModel orderTableModel){
@@ -54,7 +54,8 @@ public class OrderSet {
         Iterator<Order> iterator = orders.iterator();
         while ( iterator.hasNext() ){
             Order order = iterator.next();
-            if ( order.getID().equals(id) || order.getClientID().equals(id))
+            if ( order.getID().equals(id)
+                    || (order.getClientID() != null && order.getClientID().equals(id)))
                 return order;
         }
         return null;
