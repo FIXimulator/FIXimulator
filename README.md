@@ -22,6 +22,7 @@
 - [Possible Implementations / Roadmap](#-possible-implementations--roadmap)
 - [Project Layout](#-project-layout)
 - [Troubleshooting](#-troubleshooting)
+- [License](#license)
 
 ---
 
@@ -375,5 +376,9 @@ FIXimulator/
 | Window does not open | The app is a Swing desktop application and needs a graphical display. |
 
 ---
+
+## License
+
+FIXimulator is licensed under the GNU General Public License, version 3. See [LICENSE](LICENSE) for the full license text.
 
 <sub>FIXimulator is a learning and testing tool. It is not a production exchange and should not be connected to live trading systems.</sub>
