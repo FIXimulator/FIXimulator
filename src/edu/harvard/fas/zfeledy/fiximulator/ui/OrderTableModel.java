@@ -9,6 +9,7 @@
 
 package edu.harvard.fas.zfeledy.fiximulator.ui;
 
+import java.math.BigDecimal;
 import javax.swing.table.AbstractTableModel;
 import edu.harvard.fas.zfeledy.fiximulator.core.FIXimulator;
 import edu.harvard.fas.zfeledy.fiximulator.core.Order;
@@ -36,11 +37,11 @@ public class OrderTableModel extends AbstractTableModel {
 
     @Override
     public Class getColumnClass(int column) {
-        if (column == 3) return Double.class;
-        if (column == 6) return Double.class;
-        if (column == 8) return Double.class;
-        if (column == 9) return Double.class;
-        if (column == 10) return Double.class;
+        if (column == 3) return BigDecimal.class;
+        if (column == 6) return BigDecimal.class;
+        if (column == 8) return BigDecimal.class;
+        if (column == 9) return BigDecimal.class;
+        if (column == 10) return BigDecimal.class;
         return String.class;
     }
         

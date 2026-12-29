@@ -16,7 +16,7 @@
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <maven.compiler.release>17</maven.compiler.release>
-        <quickfixj.version>3.0.2</quickfixj.version>
+        <quickfixj.version>3.0.3-oms.1</quickfixj.version>
     </properties>
     <dependencies>
         <dependency>
@@ -29,14 +29,16 @@
             <artifactId>quickfixj-core</artifactId>
             <version>${quickfixj.version}</version>
         </dependency>
+        <!-- The transport module's shared fields include boxed constructors
+             absent from the message-version variants; keep it first. -->
         <dependency>
             <groupId>org.quickfixj</groupId>
-            <artifactId>quickfixj-messages-fix42</artifactId>
+            <artifactId>quickfixj-messages-fixt11</artifactId>
             <version>${quickfixj.version}</version>
         </dependency>
         <dependency>
             <groupId>org.quickfixj</groupId>
-            <artifactId>quickfixj-messages-fixt11</artifactId>
+            <artifactId>quickfixj-messages-fix42</artifactId>
             <version>${quickfixj.version}</version>
         </dependency>
         <dependency>

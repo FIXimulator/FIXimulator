@@ -1,7 +1,10 @@
 package edu.harvard.fas.zfeledy.fiximulator.core;
 
 import java.time.LocalDateTime;
+import java.math.BigDecimal;
 import java.net.ServerSocket;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -47,8 +50,8 @@ public class EngineUpgradeTest {
                 new HandlInst('1'), new Symbol("IBM"), new Side(Side.BUY),
                 new TransactTime(LocalDateTime.of(2026, 1, 1, 12, 0)),
                 new OrdType(OrdType.LIMIT));
-        message.set(new OrderQty(10));
-        message.set(new Price(42.5));
+        message.setString(OrderQty.FIELD, "0.00001");
+        message.setString(Price.FIELD, "9007199254740993.01");
         message.getHeader().setString(8, "FIX.4.2");
         message.getHeader().setString(49, "CLIENT");
         message.getHeader().setString(56, "SERVER");
@@ -58,14 +61,135 @@ public class EngineUpgradeTest {
         Order order = new Order(message);
         assertEquals("test-order", order.getClientID());
         assertEquals("IBM", order.getSymbol());
-        assertEquals(10, order.getQuantity(), 0);
-        assertEquals(42.5, order.getLimit(), 0);
+        assertDecimal("0.00001", order.getQuantity());
+        assertDecimal("9007199254740993.01", order.getLimit());
 
         LogMessage log = new LogMessage(1, true,
                 new SessionID("FIX.4.2", "SERVER", "CLIENT"),
                 message.toString(), new DataDictionary("FIX42.xml"));
         assertEquals("NewOrderSingle", log.getMessageTypeName());
         assertTrue(log.getLogFields().stream().anyMatch(f -> f.getTag() == 11));
+    }
+
+    @Test
+    public void preservesDecimalExecutionsForFix42AndFixt() throws Exception {
+        for (String beginString : new String[] {"FIX.4.2", "FIXT.1.1"}) {
+            Message request = new Message();
+            request.setString(ClOrdID.FIELD, "decimal-order");
+            request.setChar(Side.FIELD, Side.BUY);
+            request.setString(Symbol.FIELD, "IBM");
+            request.setChar(OrdType.FIELD, OrdType.LIMIT);
+            request.setString(OrderQty.FIELD, "0.3");
+            request.setString(Price.FIELD, "9007199254740993.01");
+            Order order = Order.fromNewOrder(request);
+            assertDecimal("0.3", order.getQuantity());
+            assertDecimal("9007199254740993.01", order.getLimit());
+
+            List<Message> reports = new ArrayList<>();
+            FIXimulatorApplication app = new FIXimulatorApplication(
+                    new SessionSettings(), new LogMessageSet()) {
+                @Override
+                public void sendMessage(Message message) {
+                    reports.add(message);
+                }
+            };
+            java.lang.reflect.Field currentSession =
+                    FIXimulatorApplication.class.getDeclaredField("currentSession");
+            currentSession.setAccessible(true);
+            currentSession.set(app, new SessionID(beginString, "SERVER", "CLIENT"));
+
+            Execution first = new Execution(order);
+            first.setLastShares(new BigDecimal("0.1"));
+            first.setLastPx(new BigDecimal("9007199254740993.01"));
+            app.execute(first);
+            Execution second = new Execution(order);
+            second.setLastShares(new BigDecimal("0.1"));
+            second.setLastPx(new BigDecimal("9007199254740993.03"));
+            app.execute(second);
+            assertDecimal("0.1", order.getOpen());
+            assertDecimal("0.2", order.getExecuted());
+            assertDecimal("9007199254740993.02", order.getAvgPx());
+            assertDecimal("9007199254740993.03", reports.get(1).getDecimal(31));
+            assertDecimal("0.2", reports.get(1).getDecimal(14));
+
+            Execution correction = first.clone();
+            correction.setLastPx(new BigDecimal("9007199254740993.05"));
+            app.correct(correction);
+            assertDecimal("9007199254740993.04", order.getAvgPx());
+            app.bust(second);
+            assertDecimal("0.2", order.getOpen());
+            assertDecimal("0.1", order.getExecuted());
+            assertDecimal("9007199254740993.05", order.getAvgPx());
+        }
+    }
+
+    private static void assertDecimal(String expected, BigDecimal actual) {
+        assertEquals(0, new BigDecimal(expected).compareTo(actual));
+    }
+
+    @Test
+    public void transportFieldsRetainBoxedConstructors() throws Exception {
+        quickfix.field.EncryptedPasswordMethod.class.getConstructor(Integer.class);
+    }
+
+    @Test
+    public void matchingAndReplacePreserveFractionalOrderState() throws Exception {
+        List<Message> reports = new ArrayList<>();
+        FIXimulatorApplication app = new FIXimulatorApplication(
+                matchingSettings(), new LogMessageSet()) {
+            @Override
+            public void sendMessage(Message message) {
+                reports.add(message);
+            }
+        };
+        java.lang.reflect.Field currentSession =
+                FIXimulatorApplication.class.getDeclaredField("currentSession");
+        currentSession.setAccessible(true);
+        SessionID session = new SessionID("FIXT.1.1", "SERVER", "CLIENT");
+        currentSession.set(app, session);
+        java.lang.reflect.Field application = FIXimulator.class.getDeclaredField("application");
+        application.setAccessible(true);
+        Object previous = application.get(null);
+        try {
+            application.set(null, app);
+            quickfix.fix50sp1.NewOrderSingle buy = new quickfix.fix50sp1.NewOrderSingle();
+            buy.setString(ClOrdID.FIELD, "buy");
+            buy.setChar(Side.FIELD, Side.BUY);
+            buy.setString(Symbol.FIELD, "IBM");
+            buy.setChar(OrdType.FIELD, OrdType.LIMIT);
+            buy.setString(OrderQty.FIELD, "0.3");
+            buy.setString(Price.FIELD, "9007199254740993.01");
+            app.onMessage(buy, session);
+            quickfix.fix50sp1.NewOrderSingle sell = new quickfix.fix50sp1.NewOrderSingle();
+            sell.setString(ClOrdID.FIELD, "sell");
+            sell.setChar(Side.FIELD, Side.SELL);
+            sell.setString(Symbol.FIELD, "IBM");
+            sell.setChar(OrdType.FIELD, OrdType.LIMIT);
+            sell.setString(OrderQty.FIELD, "0.1");
+            sell.setString(Price.FIELD, "9007199254740993.01");
+            app.onMessage(sell, session);
+            Order original = app.getOrders().getOrder("buy");
+            assertDecimal("0.2", original.getOpen());
+            assertDecimal("0.1", original.getExecuted());
+            assertDecimal("9007199254740993.01", original.getAvgPx());
+
+            quickfix.fix50sp1.OrderCancelReplaceRequest replace =
+                    new quickfix.fix50sp1.OrderCancelReplaceRequest();
+            replace.setString(ClOrdID.FIELD, "buy-replace");
+            replace.setString(OrigClOrdID.FIELD, "buy");
+            replace.setString(OrderQty.FIELD, "0.5");
+            app.onMessage(replace, session);
+            Order replacement = app.getOrders().getOrder("buy-replace");
+            assertDecimal("0.4", replacement.getOpen());
+            assertDecimal("0.1", replacement.getExecuted());
+            assertDecimal("9007199254740993.01", replacement.getAvgPx());
+            Message report = reports.get(reports.size() - 1);
+            assertEquals("buy-replace", report.getString(ClOrdID.FIELD));
+            assertDecimal("0.4", report.getDecimal(151));
+            assertDecimal("0.1", report.getDecimal(14));
+        } finally {
+            application.set(null, previous);
+        }
     }
 
     private static SessionSettings matchingSettings() {
@@ -143,6 +267,7 @@ public class EngineUpgradeTest {
             CountDownLatch secondReport = new CountDownLatch(1);
             CountDownLatch thirdReport = new CountDownLatch(1);
             CountDownLatch reportCount = new CountDownLatch(4);
+            CountDownLatch matchingReports = new CountDownLatch(4);
             CopyOnWriteArrayList<Message> reports = new CopyOnWriteArrayList<>();
             ApplicationAdapter client = new ApplicationAdapter() {
                 @Override
@@ -161,6 +286,9 @@ public class EngineUpgradeTest {
                         thirdReport.countDown();
                     }
                     reportCount.countDown();
+                    if (reports.size() > 4) {
+                        matchingReports.countDown();
+                    }
                 }
             };
             ScreenLogFactory quiet = new ScreenLogFactory(false, false, false);
@@ -236,6 +364,31 @@ public class EngineUpgradeTest {
                     reportCount.await(15, TimeUnit.SECONDS));
             assertEquals("I", reports.get(3).getString(150));
             assertEquals("4", reports.get(3).getString(39));
+
+            for (char side : new char[] {Side.BUY, Side.SELL}) {
+                Message fractional = new Message();
+                fractional.getHeader().setString(35, "D");
+                fractional.setString(ClOrdID.FIELD, clOrdId + "-" + side);
+                fractional.setChar(Side.FIELD, side);
+                fractional.setUtcTimeStamp(TransactTime.FIELD,
+                        LocalDateTime.of(2026, 1, 1, 12, 3));
+                fractional.setChar(OrdType.FIELD, OrdType.LIMIT);
+                fractional.setString(Symbol.FIELD, "QA" + version);
+                fractional.setString(OrderQty.FIELD, side == Side.BUY ? "0.3" : "0.1");
+                fractional.setString(Price.FIELD, "9007199254740993.01");
+                assertTrue(Session.sendToTarget(fractional, clientId));
+            }
+            assertTrue("Fractional matching reports were not received",
+                    matchingReports.await(15, TimeUnit.SECONDS));
+            Order fractionalBuy = FIXimulator.getApplication().getOrders()
+                    .getOrder(clOrdId + "-" + Side.BUY);
+            assertDecimal("0.2", fractionalBuy.getOpen());
+            assertDecimal("0.1", fractionalBuy.getExecuted());
+            assertDecimal("9007199254740993.01", fractionalBuy.getAvgPx());
+            Message trade = reports.get(6);
+            assertEquals("F", trade.getString(150));
+            assertDecimal("0.1", trade.getDecimal(32));
+            assertDecimal("9007199254740993.01", trade.getDecimal(31));
         } finally {
             if (initiator != null) initiator.stop(true);
             if (acceptor != null) acceptor.stop(true);

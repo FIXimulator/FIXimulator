@@ -10,6 +10,8 @@
 
 package edu.harvard.fas.zfeledy.fiximulator.core;
 
+import java.math.BigDecimal;
+
 public class Execution implements Cloneable {
     private static int nextID = 1;
     private Order order;
@@ -18,11 +20,11 @@ public class Execution implements Cloneable {
     private String refID = null;
     private char execType;
     private char execTranType;
-    private double lastShares = 0.0;
-    private double lastPx = 0.0;
-    private double leavesQty = 0.0;
-    private double cumQty = 0.0;
-    private double avgPx = 0.0;
+    private BigDecimal lastShares = BigDecimal.ZERO;
+    private BigDecimal lastPx = BigDecimal.ZERO;
+    private BigDecimal leavesQty = BigDecimal.ZERO;
+    private BigDecimal cumQty = BigDecimal.ZERO;
+    private BigDecimal avgPx = BigDecimal.ZERO;
 
     @Override
     public Execution clone() {
@@ -62,19 +64,19 @@ public class Execution implements Cloneable {
         this.DKd = DKd;
     }
 
-    public double getAvgPx() {
+    public BigDecimal getAvgPx() {
         return avgPx;
     }
 
-    public void setAvgPx(double avgPx) {
+    public void setAvgPx(BigDecimal avgPx) {
         this.avgPx = avgPx;
     }
 
-    public double getCumQty() {
+    public BigDecimal getCumQty() {
         return cumQty;
     }
 
-    public void setCumQty(double cumQty) {
+    public void setCumQty(BigDecimal cumQty) {
         this.cumQty = cumQty;
     }
 
@@ -121,27 +123,27 @@ public class Execution implements Cloneable {
         this.execType = execType;
     }
 
-    public double getLastPx() {
+    public BigDecimal getLastPx() {
         return lastPx;
     }
 
-    public void setLastPx(double lastPx) {
+    public void setLastPx(BigDecimal lastPx) {
         this.lastPx = lastPx;
     }
 
-    public double getLastShares() {
+    public BigDecimal getLastShares() {
         return lastShares;
     }
 
-    public void setLastShares(double lastShares) {
+    public void setLastShares(BigDecimal lastShares) {
         this.lastShares = lastShares;
     }
 
-    public double getLeavesQty() {
+    public BigDecimal getLeavesQty() {
         return leavesQty;
     }
 
-    public void setLeavesQty(double leavesQty) {
+    public void setLeavesQty(BigDecimal leavesQty) {
         this.leavesQty = leavesQty;
     }
 

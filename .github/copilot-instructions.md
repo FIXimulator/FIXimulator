@@ -13,10 +13,10 @@ The acceptor and console client are independent Maven projects requiring JDK 17 
 | Console client: package | `fixclient` | `mvn -B package` |
 | Console client: test phase | `fixclient` | `mvn -B test` |
 
-- The acceptor uses Maven and QuickFIX/J 3.0.2. The old Ant/NetBeans configuration and bundled libraries are not compatible with the upgraded source and remain only as legacy artifacts.
-- The console client requires JDK 17 or newer and resolves its own QuickFIX/J dependencies through Maven. Its packaged executable is `fixclient\target\fixclient-1.0.0-shaded.jar`.
+- Both projects use the locally installed iTasks QuickFIX/J fork version 3.0.3-oms.1 at commit 8e8c268f62eb14defeb0324e37e617f9ee960a8b; follow the README fork-install instructions before building. The old Ant/NetBeans configuration and bundled libraries remain legacy artifacts.
+- The console client requires JDK 17 or newer. Its packaged executable is `fixclient\target\fixclient-1.0.0-shaded.jar`.
 - Acceptor tests live under `test`; run one with `mvn -B "-Dtest=EngineUpgradeTest" test` from the repository root.
-- The client has no test-framework dependency configured. After adding one and a test under `fixclient\src\test\java`, run a single client test from `fixclient` with `mvn -B "-Dtest=FixClientTest" test`, replacing `FixClientTest` with the actual test class name.
+- Client tests live under `fixclient\src\test\java`; run one from `fixclient` with `mvn -B "-Dtest=FixClientTest" test`.
 - No lint or formatter command is configured.
 - The acceptor Maven build writes `target\fiximulator-0.41.jar`. Existing tracked `build` and `dist` artifacts are not regenerated.
 
@@ -48,4 +48,6 @@ Before launching, check whether the configured port is already in use; isolate a
 - Paths are working-directory-relative. The desktop entry point loads `config\FIXimulator.cfg`; the headless runner accepts a config preset such as `config\FIXimulator_CSE_FIX50SP2.cfg`. UI save operations still write back to the default active files.
 - Simulator-specific flags use the `FIXimulator...` prefix and QuickFIX/J `SessionSettings` boolean values `Y`/`N`. Keep settings consumers, UI controls, and documented defaults consistent.
 - Default connectivity is FIX 4.2 on localhost port 9878: acceptor `FIXIMULATOR` to `BANZAI`, client `BANZAI` to `FIXIMULATOR`. Automatic acknowledgement/cancel/replace and ITCH/FAST output flags default to `N`; accept requests in the UI or explicitly enable automation when validating.
+- The DSE demo binds loopback. Its separate mTLS template requires an externally supplied key store, client trust store, passwords and deployment-approved TLS/network policy; never commit credentials.
+- Order/execution prices and quantities are `BigDecimal`. Average prices use exact accumulated execution value and DECIMAL128 rounding as a QA default, not an exchange-certified rule.
 - The acceptor's sequence state lives in root `data`; the client's lives in `fixclient\target\store`. The client currently defaults to `ResetOnLogon=Y`. Sequence-rejection scenarios require deliberately setting `ResetOnLogon=N`; console `reset` is allowed only while logged off and marks the next logon with `ResetSeqNumFlag=Y`.

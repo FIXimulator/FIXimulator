@@ -53,6 +53,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -148,7 +149,7 @@ public final class FixClient implements Application {
             }
             case "replace" -> {
                 requireArgs(parts, 4, "replace <clOrdId> <qty> <price>");
-                Double price = parsePrice(parts[3]);
+                BigDecimal price = parsePrice(parts[3]);
                 if (price == null) {
                     throw new IllegalArgumentException("replace needs a limit price, not MKT");
                 }
@@ -180,14 +181,14 @@ public final class FixClient implements Application {
             return;
         }
         System.out.println("== Demo: limit buy, limit sell, market buy, replace, cancel ==");
-        Order ibm = sendNewOrder(Side.BUY, "IBM", 100, 92.00);
+        Order ibm = sendNewOrder(Side.BUY, "IBM", new BigDecimal("100"), new BigDecimal("92.00"));
         pause();
-        Order amzn = sendNewOrder(Side.SELL, "AMZN", 50, 35.00);
+        Order amzn = sendNewOrder(Side.SELL, "AMZN", new BigDecimal("50"), new BigDecimal("35.00"));
         pause();
-        sendNewOrder(Side.BUY, "YHOO", 200, null);
+        sendNewOrder(Side.BUY, "YHOO", new BigDecimal("200"), null);
         pause();
         if (ibm != null) {
-            replace(ibm, 150, 91.50);
+            replace(ibm, new BigDecimal("150"), new BigDecimal("91.50"));
             pause();
         }
         if (amzn != null) {
@@ -199,7 +200,7 @@ public final class FixClient implements Application {
                 + "accept orders in the FIXimulator UI. ==");
     }
 
-    private Order sendNewOrder(char side, String symbol, double qty, Double price) {
+    private Order sendNewOrder(char side, String symbol, BigDecimal qty, BigDecimal price) {
         String clOrdId = nextClOrdId();
         NewOrderSingle nos = new NewOrderSingle();
         nos.set(new ClOrdID(clOrdId));
@@ -207,12 +208,12 @@ public final class FixClient implements Application {
         nos.set(new Symbol(symbol));
         nos.set(new Side(side));
         nos.set(new TransactTime());
-        nos.set(new OrderQty(qty));
+        nos.setDecimal(OrderQty.FIELD, qty);
         if (price == null) {
             nos.set(new OrdType(OrdType.MARKET));
         } else {
             nos.set(new OrdType(OrdType.LIMIT));
-            nos.set(new Price(price));
+            nos.setDecimal(Price.FIELD, price);
         }
         nos.set(new TimeInForce(TimeInForce.DAY));
 
@@ -232,13 +233,13 @@ public final class FixClient implements Application {
         ocr.set(new Symbol(order.symbol));
         ocr.set(new Side(order.side));
         ocr.set(new TransactTime());
-        ocr.set(new OrderQty(order.qty));
+        ocr.setDecimal(OrderQty.FIELD, order.qty);
         orders.alias(newId, order);
         System.out.printf("[SEND] OrderCancelRequest 41=%s 11=%s%n", order.originalClOrdId, newId);
         send(ocr);
     }
 
-    private void replace(Order order, double qty, double price) {
+    private void replace(Order order, BigDecimal qty, BigDecimal price) {
         String newId = nextClOrdId();
         OrderCancelReplaceRequest ocrr = new OrderCancelReplaceRequest();
         ocrr.set(new OrigClOrdID(order.currentClOrdId()));
@@ -247,9 +248,9 @@ public final class FixClient implements Application {
         ocrr.set(new Symbol(order.symbol));
         ocrr.set(new Side(order.side));
         ocrr.set(new TransactTime());
-        ocrr.set(new OrderQty(qty));
+        ocrr.setDecimal(OrderQty.FIELD, qty);
         ocrr.set(new OrdType(OrdType.LIMIT));
-        ocrr.set(new Price(price));
+        ocrr.setDecimal(Price.FIELD, price);
         orders.alias(newId, order);
         order.qty = qty;
         order.price = price;
@@ -392,10 +393,10 @@ public final class FixClient implements Application {
         }
     }
 
-    private static double parseQty(String text) {
+    static BigDecimal parseQty(String text) {
         try {
-            double qty = Double.parseDouble(text);
-            if (qty <= 0) {
+            BigDecimal qty = new BigDecimal(text);
+            if (qty.signum() <= 0) {
                 throw new IllegalArgumentException("quantity must be positive");
             }
             return qty;
@@ -404,13 +405,13 @@ public final class FixClient implements Application {
         }
     }
 
-    private static Double parsePrice(String text) {
+    static BigDecimal parsePrice(String text) {
         if ("MKT".equalsIgnoreCase(text)) {
             return null;
         }
         try {
-            double price = Double.parseDouble(text);
-            if (price <= 0) {
+            BigDecimal price = new BigDecimal(text);
+            if (price.signum() <= 0) {
                 throw new IllegalArgumentException("price must be positive");
             }
             return price;
@@ -443,8 +444,8 @@ public final class FixClient implements Application {
         return side == Side.BUY ? "BUY" : "SELL";
     }
 
-    private static String fmt(double value) {
-        return value == Math.rint(value) ? Long.toString((long) value) : String.format(Locale.ROOT, "%.4f", value);
+    static String fmt(BigDecimal value) {
+        return value.stripTrailingZeros().toPlainString();
     }
 
     private static String str(Message message, int tag) {
@@ -455,9 +456,9 @@ public final class FixClient implements Application {
         }
     }
 
-    private static double num(Message message, int tag) {
+    private static BigDecimal num(Message message, int tag) {
         String value = str(message, tag);
-        return value.isEmpty() ? Double.NaN : Double.parseDouble(value);
+        return value.isEmpty() ? null : new BigDecimal(value);
     }
 
     private static String describeOrdStatus(String code) {
@@ -564,20 +565,20 @@ public final class FixClient implements Application {
         }
 
         order.status = describeOrdStatus(ordStatus);
-        double cum = num(message, CumQty.FIELD);
-        double leaves = num(message, LeavesQty.FIELD);
-        if (!Double.isNaN(cum)) {
+        BigDecimal cum = num(message, CumQty.FIELD);
+        BigDecimal leaves = num(message, LeavesQty.FIELD);
+        if (cum != null) {
             order.filled = cum;
         }
-        if (!Double.isNaN(leaves)) {
+        if (leaves != null) {
             order.leaves = leaves;
         }
-        double ackedQty = num(message, OrderQty.FIELD);
-        if (!Double.isNaN(ackedQty)) {
+        BigDecimal ackedQty = num(message, OrderQty.FIELD);
+        if (ackedQty != null) {
             order.qty = ackedQty;
         }
-        double ackedPrice = num(message, Price.FIELD);
-        if (!Double.isNaN(ackedPrice)) {
+        BigDecimal ackedPrice = num(message, Price.FIELD);
+        if (ackedPrice != null) {
             order.price = ackedPrice;
         }
 
@@ -585,7 +586,7 @@ public final class FixClient implements Application {
                 .append(" ExecType=").append(execType)
                 .append(" OrdStatus=").append(order.status);
         String lastQty = str(message, LastQty.FIELD);
-        if (!lastQty.isEmpty() && Double.parseDouble(lastQty) > 0) {
+        if (!lastQty.isEmpty() && new BigDecimal(lastQty).signum() > 0) {
             line.append(" Fill=").append(lastQty).append('@').append(str(message, LastPx.FIELD));
         }
         line.append(" Cum=").append(fmt(order.filled)).append(" Leaves=").append(fmt(order.leaves));
@@ -615,14 +616,14 @@ public final class FixClient implements Application {
         final String originalClOrdId;
         final String symbol;
         final char side;
-        volatile double qty;
-        volatile Double price;
+        volatile BigDecimal qty;
+        volatile BigDecimal price;
         volatile String clOrdIdOverride;
         volatile String status = "PENDING_NEW";
-        volatile double filled;
-        volatile double leaves;
+        volatile BigDecimal filled = BigDecimal.ZERO;
+        volatile BigDecimal leaves;
 
-        Order(String clOrdId, String symbol, char side, double qty, Double price) {
+        Order(String clOrdId, String symbol, char side, BigDecimal qty, BigDecimal price) {
             this.originalClOrdId = clOrdId;
             this.symbol = symbol;
             this.side = side;

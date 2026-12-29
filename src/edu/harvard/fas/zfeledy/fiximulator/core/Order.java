@@ -10,6 +10,7 @@
 
 package edu.harvard.fas.zfeledy.fiximulator.core;
 
+import java.math.BigDecimal;
 import quickfix.FieldNotFound;
 import quickfix.Message;
 import quickfix.field.ClOrdID;
@@ -39,11 +40,12 @@ public class Order implements Cloneable {
     private String symbol = null;
     private String securityID = null;
     private String idSource = null;
-    private double quantity = 0.0;
-    private double open = 0.0;
-    private double executed = 0.0;
-    private double limit = 0.0;
-    private double avgPx = 0.0;
+    private BigDecimal quantity = BigDecimal.ZERO;
+    private BigDecimal open = BigDecimal.ZERO;
+    private BigDecimal executed = BigDecimal.ZERO;
+    private BigDecimal limit = BigDecimal.ZERO;
+    private BigDecimal avgPx = BigDecimal.ZERO;
+    private BigDecimal executionValue = BigDecimal.ZERO;
     
     @Override
     public Order clone() {
@@ -66,10 +68,10 @@ public class Order implements Cloneable {
         order.setSide(charField(message, Side.FIELD));
         order.setSymbol(stringField(message, Symbol.FIELD));
         order.setType(charField(message, OrdType.FIELD));
-        order.setQuantity(doubleField(message, OrderQty.FIELD));
+        order.setQuantity(decimalField(message, OrderQty.FIELD));
         order.setOpen(order.getQuantity());
         order.setTif(optionalCharField(message, TimeInForce.FIELD, '0'));
-        order.setLimit(doubleField(message, Price.FIELD));
+        order.setLimit(decimalField(message, Price.FIELD));
         order.setSecurityID(optionalStringField(message, SecurityID.FIELD));
         order.setIdSource(optionalStringField(message, IDSource.FIELD));
         return order;
@@ -96,9 +98,9 @@ public class Order implements Cloneable {
         order.setSymbol(optionalStringField(message, Symbol.FIELD, order.getSymbol()));
         order.setType(optionalCharField(message, OrdType.FIELD, order.getFIXType()));
         order.setTif(optionalCharField(message, TimeInForce.FIELD, order.getFIXTif()));
-        order.setQuantity(optionalDoubleField(message, OrderQty.FIELD, order.getQuantity()));
-        order.setOpen(Math.max(0, order.getQuantity() - order.getExecuted()));
-        order.setLimit(optionalDoubleField(message, Price.FIELD, order.getLimit()));
+        order.setQuantity(optionalDecimalField(message, OrderQty.FIELD, order.getQuantity()));
+        order.setOpen(order.getQuantity().subtract(order.getExecuted()).max(BigDecimal.ZERO));
+        order.setLimit(optionalDecimalField(message, Price.FIELD, order.getLimit()));
         order.setSecurityID(optionalStringField(message, SecurityID.FIELD, order.getSecurityID()));
         order.setIdSource(optionalStringField(message, IDSource.FIELD, order.getIdSource()));
         return order;
@@ -113,6 +115,7 @@ public class Order implements Cloneable {
             order.setQuantity(previous.getQuantity());
             order.setLimit(previous.getLimit());
             order.setAvgPx(previous.getAvgPx());
+            order.executionValue = previous.executionValue;
             order.setStatus(previous.getFIXStatus());
             order.setType(previous.getFIXType());
             order.setTif(previous.getFIXTif());
@@ -151,13 +154,13 @@ public class Order implements Cloneable {
         }
     }
 
-    private static double doubleField(Message message, int tag) {
-        return optionalDoubleField(message, tag, 0);
+    private static BigDecimal decimalField(Message message, int tag) {
+        return optionalDecimalField(message, tag, BigDecimal.ZERO);
     }
 
-    private static double optionalDoubleField(Message message, int tag, double fallback) {
+    private static BigDecimal optionalDecimalField(Message message, int tag, BigDecimal fallback) {
         try {
-            return message.isSetField(tag) ? message.getDouble(tag) : fallback;
+            return message.isSetField(tag) ? message.getDecimal(tag) : fallback;
         } catch (FieldNotFound ex) {
             return fallback;
         }
@@ -196,10 +199,8 @@ public class Order implements Cloneable {
         
         // OrderQty
         try {
-            OrderQty msgQty = new OrderQty();
-            message.get(msgQty);
-            setQuantity(msgQty.getValue());
-            setOpen(msgQty.getValue());
+            setQuantity(message.getDecimal(OrderQty.FIELD));
+            setOpen(getQuantity());
         } catch (FieldNotFound ex) {}
         
         // TimeInForce
@@ -211,9 +212,7 @@ public class Order implements Cloneable {
         
         // Price
         try {
-            Price price = new Price();
-            message.get(price);
-            this.setLimit(price.getValue());
+            this.setLimit(message.getDecimal(Price.FIELD));
         } catch (FieldNotFound ex) {}        
 
         // SecurityID
@@ -258,6 +257,7 @@ public class Order implements Cloneable {
             executed = oldOrder.getExecuted();
             limit = oldOrder.getLimit();
             avgPx = oldOrder.getAvgPx();
+            executionValue = oldOrder.executionValue;
             status = oldOrder.getFIXStatus();
         }
         
@@ -277,10 +277,8 @@ public class Order implements Cloneable {
         
         // OrderQty
         try {
-            OrderQty msgQty = new OrderQty();
-            message.get(msgQty);
-            setQuantity(msgQty.getValue());
-            setOpen(msgQty.getValue());
+            setQuantity(message.getDecimal(OrderQty.FIELD));
+            setOpen(getQuantity());
         } catch (FieldNotFound ex) {}
                 
         // SecurityID
@@ -321,6 +319,7 @@ public class Order implements Cloneable {
             open = oldOrder.getOpen();
             executed = oldOrder.getExecuted();
             avgPx = oldOrder.getAvgPx();
+            executionValue = oldOrder.executionValue;
             status = oldOrder.getFIXStatus();
         }
         
@@ -347,10 +346,8 @@ public class Order implements Cloneable {
         
         // OrderQty
         try {
-            OrderQty msgQty = new OrderQty();
-            message.get(msgQty);
-            setQuantity(msgQty.getValue());
-            setOpen(msgQty.getValue());
+            setQuantity(message.getDecimal(OrderQty.FIELD));
+            setOpen(getQuantity().subtract(getExecuted()).max(BigDecimal.ZERO));
         } catch (FieldNotFound ex) {}
         
         // TimeInForce
@@ -362,9 +359,7 @@ public class Order implements Cloneable {
         
         // Price
         try {
-            Price price = new Price();
-            message.get(price);
-            this.setLimit(price.getValue());
+            this.setLimit(message.getDecimal(Price.FIELD));
         } catch (FieldNotFound ex) {} 
         
         // SecurityID
@@ -411,27 +406,35 @@ public class Order implements Cloneable {
         this.origClientID = origClientID;
     }
 
-    public double getLimit() {
+    public BigDecimal getLimit() {
         return limit;
     }
 
-    public void setLimit(double limit) {
+    public void setLimit(BigDecimal limit) {
         this.limit = limit;
     }
 
-    public double getAvgPx() {
+    public BigDecimal getAvgPx() {
         return avgPx;
     }
 
-    public void setAvgPx(double avgPx) {
+    public void setAvgPx(BigDecimal avgPx) {
         this.avgPx = avgPx;
     }
 
-    public double getExecuted() {
+    BigDecimal getExecutionValue() {
+        return executionValue;
+    }
+
+    void setExecutionValue(BigDecimal executionValue) {
+        this.executionValue = executionValue;
+    }
+
+    public BigDecimal getExecuted() {
         return executed;
     }
 
-    public void setExecuted(double executed) {
+    public void setExecuted(BigDecimal executed) {
         this.executed = executed;
     }
 
@@ -443,19 +446,19 @@ public class Order implements Cloneable {
         Order.nextID = nextID;
     }
 
-    public double getOpen() {
+    public BigDecimal getOpen() {
         return open;
     }
 
-    public void setOpen(double open) {
+    public void setOpen(BigDecimal open) {
         this.open = open;
     }
 
-    public double getQuantity() {
+    public BigDecimal getQuantity() {
         return quantity;
     }
 
-    public void setQuantity(double quantity) {
+    public void setQuantity(BigDecimal quantity) {
         this.quantity = quantity;
     }
 
