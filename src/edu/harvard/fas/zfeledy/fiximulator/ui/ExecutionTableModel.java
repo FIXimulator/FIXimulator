@@ -9,6 +9,7 @@
 
 package edu.harvard.fas.zfeledy.fiximulator.ui;
 
+import java.math.BigDecimal;
 import javax.swing.table.AbstractTableModel;
 import edu.harvard.fas.zfeledy.fiximulator.core.FIXimulator;
 import edu.harvard.fas.zfeledy.fiximulator.core.Execution;
@@ -38,11 +39,11 @@ public class ExecutionTableModel extends AbstractTableModel {
 
     @Override
     public Class getColumnClass(int column) {
-        if (column == 4) return Double.class;
-        if (column == 5) return Double.class;
-        if (column == 6) return Double.class;
-        if (column == 7) return Double.class;
-        if (column == 8) return Double.class;
+        if (column == 4) return BigDecimal.class;
+        if (column == 5) return BigDecimal.class;
+        if (column == 6) return BigDecimal.class;
+        if (column == 7) return BigDecimal.class;
+        if (column == 8) return BigDecimal.class;
         return String.class;
     }
         

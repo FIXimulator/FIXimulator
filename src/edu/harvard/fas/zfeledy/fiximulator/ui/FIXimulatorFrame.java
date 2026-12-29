@@ -29,6 +29,16 @@ public class FIXimulatorFrame extends javax.swing.JFrame {
             UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
         } catch (Exception e) {e.printStackTrace();}
         initComponents();
+        allowDecimalExecutions(executionDialogShares, "#0");
+        allowDecimalExecutions(executionDialogPrice, "#,##0.####");
+    }
+
+    private static void allowDecimalExecutions(javax.swing.JFormattedTextField field, String pattern) {
+        java.text.DecimalFormat format = new java.text.DecimalFormat(pattern);
+        format.setParseBigDecimal(true);
+        format.setMaximumFractionDigits(340);
+        field.setFormatterFactory(new javax.swing.text.DefaultFormatterFactory(
+                new javax.swing.text.NumberFormatter(format)));
     }
 
     public IOI getDialogIOI() {
@@ -2054,9 +2064,9 @@ private void replaceRejectButtonActionPerformed(java.awt.event.ActionEvent evt) 
 
 private void executionDialogOKActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_executionDialogOKActionPerformed
     dialogExecution.setLastShares(
-            Integer.parseInt(executionDialogShares.getText()));
+            decimalValue(executionDialogShares));
     dialogExecution.setLastPx(
-            Double.parseDouble(executionDialogPrice.getText()));
+            decimalValue(executionDialogPrice));
     String refID = dialogExecution.getRefID();
     // New execution
     if ( refID == null ) {
@@ -2067,6 +2077,19 @@ private void executionDialogOKActionPerformed(java.awt.event.ActionEvent evt) {/
     } 
     executionDialog.dispose();
 }//GEN-LAST:event_executionDialogOKActionPerformed
+
+private static java.math.BigDecimal decimalValue(javax.swing.JFormattedTextField field) {
+    javax.swing.text.NumberFormatter formatter =
+            (javax.swing.text.NumberFormatter) field.getFormatter();
+    java.text.DecimalFormat format = (java.text.DecimalFormat) formatter.getFormat().clone();
+    format.setParseBigDecimal(true);
+    java.text.ParsePosition position = new java.text.ParsePosition(0);
+    Number value = format.parse(field.getText(), position);
+    if (value == null || position.getIndex() != field.getText().length()) {
+        throw new IllegalArgumentException("Invalid decimal value: " + field.getText());
+    }
+    return (java.math.BigDecimal) value;
+}
 
 private void executionDialogCancelActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_executionDialogCancelActionPerformed
     executionDialog.dispose();

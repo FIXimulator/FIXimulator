@@ -20,11 +20,15 @@ import java.util.Random;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.math.BigDecimal;
+import java.math.MathContext;
+import java.math.RoundingMode;
 
 import javax.swing.JLabel;
 import quickfix.Application;
+import quickfix.ConfigError;
 import quickfix.DataDictionary;
 import quickfix.DoNotSend;
+import quickfix.FieldConvertError;
 import quickfix.FieldNotFound;
 import quickfix.IncorrectDataFormat;
 import quickfix.IncorrectTagValue;
@@ -440,9 +444,9 @@ public class FIXimulatorApplication extends MessageCracker
 
         try {
             return new MatchingOrder(order.getClientID(), order.getSymbol(), side, type,
-                    timeInForce, BigDecimal.valueOf(order.getQuantity()),
+                    timeInForce, order.getQuantity(),
                     type == MatchingOrder.Type.LIMIT
-                            ? BigDecimal.valueOf(order.getLimit()) : null);
+                            ? order.getLimit() : null);
         } catch (IllegalArgumentException ex) {
             return null;
         }
@@ -471,15 +475,15 @@ public class FIXimulatorApplication extends MessageCracker
                     break;
                 case TRADE:
                     Execution execution = new Execution(order);
-                    execution.setLastShares(event.quantity().doubleValue());
-                    execution.setLastPx(event.price().doubleValue());
+                    execution.setLastShares(event.quantity());
+                    execution.setLastPx(event.price());
                     execute(execution);
                     break;
                 case CANCELLED: {
                     Order cancelledOrder = orders.getOrder(event.relatedOrderId());
                     if (cancelledOrder != null) {
                         cancelledOrder.setStatus(OrdStatus.CANCELED);
-                        cancelledOrder.setOpen(0);
+                        cancelledOrder.setOpen(BigDecimal.ZERO);
                     }
                     cancel(order);
                     break;
@@ -488,14 +492,14 @@ public class FIXimulatorApplication extends MessageCracker
                     Order replacedOrder = orders.getOrder(event.relatedOrderId());
                     if (replacedOrder != null) {
                         replacedOrder.setStatus(OrdStatus.REPLACED);
-                        replacedOrder.setOpen(0);
+                        replacedOrder.setOpen(BigDecimal.ZERO);
                     }
-                    order.setOpen(event.leavesQuantity().doubleValue());
+                    order.setOpen(event.leavesQuantity());
                     replace(order);
                     break;
                 }
                 case EXPIRED:
-                    expire(order, event.leavesQuantity().doubleValue());
+                    expire(order, event.leavesQuantity());
                     break;
                 default:
                     throw new IllegalStateException("Unsupported matching event: " + event.type());
@@ -503,7 +507,7 @@ public class FIXimulatorApplication extends MessageCracker
         }
     }
 
-    private void expire(Order order, double leavesQuantity) {
+    private void expire(Order order, BigDecimal leavesQuantity) {
         order.setStatus(OrdStatus.EXPIRED);
         order.setOpen(leavesQuantity);
         order.setReceivedOrder(false);
@@ -582,7 +586,7 @@ public class FIXimulatorApplication extends MessageCracker
     public void cancel( Order order ) {
         Execution cancel = new Execution(order);
         order.setStatus(OrdStatus.CANCELED);
-        order.setOpen(0);
+        order.setOpen(BigDecimal.ZERO);
         cancel.setExecType(ExecType.CANCELED);
         cancel.setExecTranType(ExecTransType.NEW);
         cancel.setLeavesQty(order.getOpen());
@@ -658,25 +662,29 @@ public class FIXimulatorApplication extends MessageCracker
     
     public void execute( Execution execution ){
         Order order = execution.getOrder();
-        double fillQty = execution.getLastShares();
-        double fillPrice = execution.getLastPx();
-        double open = order.getOpen();
+        BigDecimal fillQty = execution.getLastShares();
+        BigDecimal fillPrice = execution.getLastPx();
+        BigDecimal open = order.getOpen();
+        if (fillQty.signum() <= 0) {
+            throw new IllegalArgumentException("Execution quantity must be positive");
+        }
         // partial fill
-        if ( fillQty < open ) {
-            order.setOpen( open - fillQty );
+        if ( fillQty.compareTo(open) < 0 ) {
+            order.setOpen(open.subtract(fillQty));
             order.setStatus(OrdStatus.PARTIALLY_FILLED);
             execution.setExecType(ExecType.PARTIAL_FILL);  
             // full or over execution
         } else {
-            order.setOpen(0);
+            order.setOpen(BigDecimal.ZERO);
             order.setStatus(OrdStatus.FILLED);
             execution.setExecType(ExecType.FILL);
         }
-        double avgPx =(order.getAvgPx() * order.getExecuted()
-                     + fillPrice * fillQty)
-                     /(order.getExecuted() + fillQty );
+        BigDecimal newExecuted = order.getExecuted().add(fillQty);
+        BigDecimal value = order.getExecutionValue().add(fillPrice.multiply(fillQty));
+        BigDecimal avgPx = value.divide(newExecuted, MathContext.DECIMAL128);
+        order.setExecutionValue(value);
         order.setAvgPx(avgPx);
-        order.setExecuted(order.getExecuted() + fillQty);
+        order.setExecuted(newExecuted);
         orders.update();
         // update execution
         execution.setExecTranType(ExecTransType.NEW);
@@ -689,24 +697,26 @@ public class FIXimulatorApplication extends MessageCracker
     public void bust( Execution execution ){
         Execution bust = execution.clone();
         Order order = execution.getOrder();
-        double fillQty = execution.getLastShares();
-        double fillPrice = execution.getLastPx();
-        double executed = order.getExecuted();
+        BigDecimal fillQty = execution.getLastShares();
+        BigDecimal fillPrice = execution.getLastPx();
+        BigDecimal executed = order.getExecuted();
         // partial fill
-        if ( fillQty < executed ) {
-            order.setOpen( executed - fillQty );
+        if ( fillQty.compareTo(executed) < 0 ) {
+            order.setOpen(order.getOpen().add(fillQty));
             order.setStatus(OrdStatus.PARTIALLY_FILLED);
-            double avgPx =(order.getAvgPx() * executed
-                         - fillPrice * fillQty)
-                         /(order.getExecuted() - fillQty );
+            BigDecimal remaining = executed.subtract(fillQty);
+            BigDecimal value = order.getExecutionValue().subtract(fillPrice.multiply(fillQty));
+            BigDecimal avgPx = value.divide(remaining, MathContext.DECIMAL128);
+            order.setExecutionValue(value);
             order.setAvgPx(avgPx);
-            order.setExecuted(order.getExecuted() - fillQty);
+            order.setExecuted(remaining);
             // full or over execution
         } else {
             order.setOpen(order.getQuantity());
             order.setStatus(OrdStatus.NEW);
-            order.setAvgPx(0);
-            order.setExecuted(0);
+            order.setAvgPx(BigDecimal.ZERO);
+            order.setExecuted(BigDecimal.ZERO);
+            order.setExecutionValue(BigDecimal.ZERO);
         }
         orders.update();
         // update execution
@@ -721,32 +731,35 @@ public class FIXimulatorApplication extends MessageCracker
         Order order = correction.getOrder();
         Execution original = executions.getExecution(correction.getRefID());
         
-        double fillQty = correction.getLastShares();
-        double oldQty = original.getLastShares();
+        BigDecimal fillQty = correction.getLastShares();
+        BigDecimal oldQty = original.getLastShares();
         
-        double fillPrice = correction.getLastPx();
-        double oldPrice = original.getLastPx();
+        BigDecimal fillPrice = correction.getLastPx();
+        BigDecimal oldPrice = original.getLastPx();
         
-        double executed = order.getExecuted();
-        double ordered = order.getQuantity();
+        BigDecimal executed = order.getExecuted();
+        BigDecimal ordered = order.getQuantity();
         
-        double newCumQty = executed - oldQty + fillQty;
-        double avgPx =(order.getAvgPx() * executed
-                     - oldPrice * oldQty
-                     + fillPrice * fillQty)
-                     / newCumQty;        
+        BigDecimal newCumQty = executed.subtract(oldQty).add(fillQty);
+        if (fillQty.signum() <= 0 || newCumQty.signum() <= 0) {
+            throw new IllegalArgumentException("Correction quantity must be positive");
+        }
+        BigDecimal value = order.getExecutionValue().subtract(oldPrice.multiply(oldQty))
+                .add(fillPrice.multiply(fillQty));
+        BigDecimal avgPx = value.divide(newCumQty, MathContext.DECIMAL128);
         
         // partial fill
-        if ( newCumQty < ordered ) {
-            order.setOpen( ordered - newCumQty );
+        if ( newCumQty.compareTo(ordered) < 0 ) {
+            order.setOpen(ordered.subtract(newCumQty));
             order.setStatus(OrdStatus.PARTIALLY_FILLED);
         // full or over execution
         } else {
-            order.setOpen(0);
+            order.setOpen(BigDecimal.ZERO);
             order.setStatus(OrdStatus.FILLED);
         }
         
         order.setAvgPx(avgPx);
+        order.setExecutionValue(value);
         order.setExecuted(newCumQty);
         orders.update();
         
@@ -921,13 +934,13 @@ public class FIXimulatorApplication extends MessageCracker
         Side side = new Side(execution.getOrder().getFIXSide());
         
         // LeavesQty ()
-        LeavesQty leavesQty = new LeavesQty(execution.getLeavesQty());
+        LeavesQty leavesQty = new LeavesQty();
         
         // CumQty ()
-        CumQty cumQty = new CumQty(execution.getCumQty());
+        CumQty cumQty = new CumQty();
         
         // AvgPx ()
-        AvgPx avgPx = new AvgPx(execution.getAvgPx());
+        AvgPx avgPx = new AvgPx();
         
         // Construct Execution Report from required fields
         quickfix.fix42.ExecutionReport executionReport = 
@@ -942,6 +955,9 @@ public class FIXimulatorApplication extends MessageCracker
                     leavesQty, 
                     cumQty, 
                     avgPx);
+        executionReport.setDecimal(LeavesQty.FIELD, execution.getLeavesQty());
+        executionReport.setDecimal(CumQty.FIELD, execution.getCumQty());
+        executionReport.setDecimal(AvgPx.FIELD, execution.getAvgPx());
     
         // *** Conditional fields ***
         if(execution.getRefID() != null) {
@@ -951,9 +967,9 @@ public class FIXimulatorApplication extends MessageCracker
         
         // *** Optional fields ***
         executionReport.set(new ClOrdID(execution.getOrder().getClientID()));
-        executionReport.set(new OrderQty(execution.getOrder().getQuantity()));
-        executionReport.set(new LastShares(execution.getLastShares()));
-        executionReport.set(new LastPx(execution.getLastPx()));
+        executionReport.setDecimal(OrderQty.FIELD, execution.getOrder().getQuantity());
+        executionReport.setDecimal(LastShares.FIELD, execution.getLastShares());
+        executionReport.setDecimal(LastPx.FIELD, execution.getLastPx());
         if( order.getSecurityID() != null 
             && order.getIdSource()!= null) {
             executionReport.set(new SecurityID(order.getSecurityID()));
@@ -978,17 +994,17 @@ public class FIXimulatorApplication extends MessageCracker
         report.setChar(OrdStatus.FIELD, order.getFIXStatus());
         report.setChar(Side.FIELD, order.getFIXSide());
         report.setString(Symbol.FIELD, order.getSymbol());
-        report.setString(LeavesQty.FIELD, Double.toString(execution.getLeavesQty()));
-        report.setString(CumQty.FIELD, Double.toString(execution.getCumQty()));
-        report.setString(AvgPx.FIELD, Double.toString(execution.getAvgPx()));
+        report.setDecimal(LeavesQty.FIELD, execution.getLeavesQty());
+        report.setDecimal(CumQty.FIELD, execution.getCumQty());
+        report.setDecimal(AvgPx.FIELD, execution.getAvgPx());
         report.setString(ClOrdID.FIELD, order.getClientID());
-        report.setString(OrderQty.FIELD, Double.toString(order.getQuantity()));
+        report.setDecimal(OrderQty.FIELD, order.getQuantity());
         if (order.getOrigClientID() != null) {
             report.setString(OrigClOrdID.FIELD, order.getOrigClientID());
         }
-        if (execution.getLastShares() > 0) {
-            report.setString(LastShares.FIELD, Double.toString(execution.getLastShares()));
-            report.setString(LastPx.FIELD, Double.toString(execution.getLastPx()));
+        if (execution.getLastShares().signum() > 0) {
+            report.setDecimal(LastShares.FIELD, execution.getLastShares());
+            report.setDecimal(LastPx.FIELD, execution.getLastPx());
         }
         if (order.getSecurityID() != null) {
             report.setString(SecurityID.FIELD, order.getSecurityID());
@@ -1211,105 +1227,32 @@ public class FIXimulatorApplication extends MessageCracker
         }
         
         public void fill( Order order ) {
-            double fillQty = Math.floor( order.getQuantity() / partials );
-            double fillPrice = 0.0;
-            // try to look the price up from the instruments
-            Instrument instrument = 
-                    instruments.getInstrument(order.getSymbol());
-            if (instrument != null){
-                fillPrice = Double.valueOf(instrument.getPrice());
-            // use a random price
-            } else {
-                int pricePrecision = 4;
-                try {
-                    pricePrecision = 
-                            (int)settings.getLong("FIXimulatorPricePrecision");
-                } catch ( Exception e ) {}
-                double factor = Math.pow( 10, pricePrecision );
-                fillPrice = Math.round( 
-                    random.nextDouble() * 100 * factor ) / factor;                
+            BigDecimal fillQty = order.getQuantity()
+                    .divideToIntegralValue(BigDecimal.valueOf(partials));
+            Instrument instrument = instruments.getInstrument(order.getSymbol());
+            int pricePrecision;
+            try {
+                pricePrecision = settings.getIntOrDefault("FIXimulatorPricePrecision", 4);
+            } catch (ConfigError | FieldConvertError ex) {
+                throw new IllegalStateException("Invalid FIXimulatorPricePrecision", ex);
             }
-            
-            if ( fillQty == 0 ) fillQty = 1;
+            BigDecimal fillPrice = instrument != null
+                    ? new BigDecimal(instrument.getPrice())
+                    : BigDecimal.valueOf(random.nextDouble()).multiply(BigDecimal.valueOf(100))
+                            .setScale(pricePrecision, RoundingMode.HALF_UP);
+
+            if (fillQty.signum() == 0) fillQty = BigDecimal.ONE;
             for (int i=0; i < partials; i++) {
-                double open = order.getOpen();
-                if ( open > 0 ) {
-                    if ( fillQty < open && i != partials - 1) {
-                        // send partial
-                        // calculate fields
-                        double priorQty = order.getExecuted();
-                        double priorAvg = order.getAvgPx();
-                        if (random.nextBoolean())
-                            fillPrice += 0.01;
-                        else
-                            fillPrice -= 0.01;
-                        double thisAvg = ((fillQty*fillPrice) 
-                                + (priorQty*priorAvg))
-                                / (priorQty + fillQty);
-                        int pricePrecision = 4;
-                        try {
-                            pricePrecision = 
-                            (int)settings.getLong("FIXimulatorPricePrecision");
-                        } catch ( Exception e ) {}
-                        double factor = Math.pow( 10, pricePrecision );
-                        fillPrice = Math.round( fillPrice * factor ) / factor;
-                        thisAvg = Math.round( thisAvg * factor ) / factor;                
-                       // update order
-                        order.setOpen( open - fillQty );
-                        order.setStatus(OrdStatus.PARTIALLY_FILLED);
-                        order.setExecuted(order.getExecuted() + fillQty);
-                        order.setAvgPx(thisAvg);
-                        orders.update();
-                        // create execution
-                        Execution partial = new Execution(order);
-                        partial.setExecType(ExecType.PARTIAL_FILL);
-                        partial.setExecTranType(ExecTransType.NEW);
-                        partial.setLeavesQty(order.getOpen());
-                        partial.setCumQty(order.getQuantity()-order.getOpen());
-                        partial.setAvgPx(thisAvg);
-                        partial.setLastShares(fillQty);
-                        partial.setLastPx(fillPrice);
-                        sendExecution(partial);
-                    } else {
-                        // send full
-                        fillQty = open;
-                        // calculate fields
-                        double priorQty = order.getExecuted();
-                        double priorAvg = order.getAvgPx();
-                        if (random.nextBoolean())
-                            fillPrice += 0.01;
-                        else
-                            fillPrice -= 0.01;
-                        double thisAvg = ((fillQty*fillPrice) 
-                                + (priorQty*priorAvg))
-                                / (priorQty + fillQty);
-                        int pricePrecision = 4;
-                        try {
-                            pricePrecision = 
-                            (int)settings.getLong("FIXimulatorPricePrecision");
-                        } catch ( Exception e ) {}
-                        double factor = Math.pow( 10, pricePrecision );
-                        fillPrice = Math.round( fillPrice * factor ) / factor;
-                        thisAvg = Math.round( thisAvg * factor ) / factor;                
-                        //update order
-                        order.setOpen( open - fillQty );
-                        order.setStatus(OrdStatus.FILLED);
-                        order.setExecuted(order.getExecuted() + fillQty);
-                        order.setAvgPx(thisAvg);
-                        orders.update();
-                        // create execution
-                        Execution partial = new Execution(order);
-                        partial.setExecType(ExecType.FILL);
-                        partial.setExecTranType(ExecTransType.NEW);
-                        partial.setLeavesQty(order.getOpen());
-                        partial.setCumQty(order.getQuantity()-order.getOpen());
-                        partial.setAvgPx(thisAvg);
-                        partial.setLastShares(fillQty);
-                        partial.setLastPx(fillPrice);
-                        sendExecution(partial);
-                        break;
-                    }
-                }
+                BigDecimal open = order.getOpen();
+                if (open.signum() <= 0) break;
+                fillPrice = fillPrice.add(random.nextBoolean()
+                        ? new BigDecimal("0.01") : new BigDecimal("-0.01"))
+                        .setScale(pricePrecision, RoundingMode.HALF_UP);
+                Execution partial = new Execution(order);
+                partial.setLastShares(i == partials - 1 ? open : fillQty.min(open));
+                partial.setLastPx(fillPrice);
+                execute(partial);
+                if (order.getOpen().signum() == 0) break;
                 try {
                     Thread.sleep( delay.longValue() );
                 } catch ( InterruptedException e ) {}

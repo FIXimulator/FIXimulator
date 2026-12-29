@@ -99,6 +99,25 @@ Startup flow (`FIXimulator` → `FIXimulatorFrame`):
 
 ### Build (optional)
 
+Both Maven projects use the `iTasks/quickfixj` fork at commit
+`8e8c268f62eb14defeb0324e37e617f9ee960a8b` (version `3.0.3-oms.1`).
+The fork is not published to Maven Central. First install its required modules
+in the same local Maven repository used to build FIXimulator. In a separate
+directory, using JDK 25 as required by the fork's build:
+
+```bash
+git clone https://github.com/iTasks/quickfixj.git
+cd quickfixj
+git checkout --detach 8e8c268f62eb14defeb0324e37e617f9ee960a8b
+MAVEN_OPTS="-Xms256m -Xmx1536m" ./mvnw -B -ntp \
+  -pl quickfixj-dictgenerator,quickfixj-orchestration,quickfixj-core,quickfixj-messages/quickfixj-messages-all,quickfixj-messages/quickfixj-messages-fix42,quickfixj-messages/quickfixj-messages-fixt11,quickfixj-messages/quickfixj-messages-fix50sp1,quickfixj-messages/quickfixj-messages-fix50sp2 \
+  -am install -Dmaven.test.skip=true -Dmaven.javadoc.skip=true -PskipBundlePlugin
+```
+
+The fork install skips its tests; run its own quality gates separately. The
+FIXimulator projects require JDK 17 or newer. Do not mix fork and upstream
+artifacts with the same version in a shared Maven repository.
+
 From the repository root:
 
 ```bash
@@ -290,6 +309,28 @@ java -cp target/fiximulator-0.41.jar edu.harvard.fas.zfeledy.fiximulator.core.FI
 ```
 
 The runner starts the acceptor without Swing. Keep execution from the repository root because configuration, dictionaries, instruments, stores, and logs use working-directory-relative paths.
+
+### DSE isolation and mutual TLS
+
+`config/FIXimulator_DSE_FIX50SP1.cfg` binds only to `127.0.0.1:9879` and is
+unencrypted; use it only for isolated local testing. The separate
+`config/FIXimulator_DSE_FIX50SP1_MTLS.cfg` template also binds to loopback
+and requires TLS and a client certificate. Copy it to a private, access-restricted
+location, replace every `REPLACE_WITH_...` value with the server PKCS#12 key
+store, approved client trust store and their passwords, and pass that private
+copy to the headless runner. Never commit that copy, passwords or private keys.
+
+The TLS 1.2/1.3 setting is a QA starting point, not an approved deployment
+policy. Before connecting any remote client, have the deployment owner approve
+the bind address, network isolation, TLS versions and ciphers, certificate
+identity checks, trust anchors, credential protection and rotation. The client
+must validate the server identity and present an approved client certificate.
+
+Order and execution quantities and prices use decimal arithmetic through FIX
+parsing, matching and reporting. Average execution price is calculated from
+the unrounded execution value using `DECIMAL128` (34 significant digits,
+half-even); this is a QA default, not an exchange-approved rounding rule.
+`FIXimulatorPricePrecision` still controls generated executor prices.
 
 ### Feed configuration
 
